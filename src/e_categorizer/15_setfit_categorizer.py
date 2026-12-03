@@ -343,21 +343,47 @@ def cmd_merge(args):
         pd.concat(per_all).round(4).to_csv(paths.categorizer_result(f"categorizer_per_category{args.tag}.csv"), index=False)
 
 
-def pick_thresholds(P, Y, K=None, grid=np.round(np.arange(0.05, 0.96, 0.05), 2),
-                    weights=(0.0, 0.15, 0.3, 0.5)):
+GRID = np.round(np.arange(0.05, 0.96, 0.05), 2)
+KW_WEIGHTS = (0.0, 0.15, 0.3, 0.5)
+MIX_WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)       # ensemble: weight on the first model, per category
+
+
+def _best_wt(p, y, k=None, grid=GRID, weights=KW_WEIGHTS):
+    """Best (keyword weight, threshold, F1) for one category column. Same F1 as sklearn's binary F1."""
+    bw, bt, bf = 0.0, 0.5, -1.0
+    y = y.astype(bool)
+    for w in (weights if k is not None else (0.0,)):
+        s = p + (w * k if k is not None else 0)
+        pred = s[:, None] >= grid[None, :]                      # rows x thresholds
+        tp = (pred & y[:, None]).sum(axis=0)
+        denom = pred.sum(axis=0) + y.sum()
+        f = np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0)
+        i = int(np.argmax(f))                                   # first (lowest) threshold on ties
+        if f[i] > bf + 1e-9:
+            bw, bt, bf = w, float(grid[i]), float(f[i])
+    return bw, bt, bf
+
+
+def pick_thresholds(P, Y, K=None, grid=GRID, weights=KW_WEIGHTS):
     """For each category, pick the (keyword weight, threshold) with the best F1 on the given rows."""
+    return [_best_wt(P[:, j], Y[:, j], None if K is None else K[:, j], grid, weights)[:2]
+            for j in range(Y.shape[1])]
+
+
+def pick_mix(P1, P2, Y, K=None, mixes=MIX_WEIGHTS):
+    """Ensemble: for each category pick (mix weight a, keyword weight, threshold) with the best F1,
+    scoring a * P1 + (1 - a) * P2 (+ keyword bonus). Returns [(a, w, t), ...]."""
     best = []
     for j in range(Y.shape[1]):
-        bw, bt, bf = 0.0, 0.5, -1.0
-        for w in (weights if K is not None else (0.0,)):
-            s = P[:, j] + (w * K[:, j] if K is not None else 0)
-            for t in grid:
-                f = precision_recall_fscore_support(Y[:, j], (s >= t).astype(int), average="binary",
-                                                    zero_division=0)[2]
-                if f > bf + 1e-9:
-                    bw, bt, bf = w, t, f
-        best.append((bw, bt))
+        cand = [(a, *_best_wt(a * P1[:, j] + (1 - a) * P2[:, j], Y[:, j], None if K is None else K[:, j]))
+                for a in mixes]
+        a, w, t, _ = max(cand, key=lambda c: c[3] + 1e-9 * (c[0] == 0.5))   # ties -> prefer an even blend
+        best.append((a, w, t))
     return best
+
+
+def mix(P1, P2, best):
+    return np.column_stack([a * P1[:, j] + (1 - a) * P2[:, j] for j, (a, _, _) in enumerate(best)])
 
 
 def apply_thresholds(P, best, K=None):
@@ -378,7 +404,9 @@ def bootstrap_compare(Y, preds, seed=42, B=2000):
             ("setfit+keywords_tuned", "tfidf+keywords_tuned"), ("setfit_tuned", "tfidf_tuned"),
             ("setfit_tuned", "keywords"), ("tfidf_tuned", "keywords"),
             ("setfit_lora_tuned", "setfit_tuned"), ("setfit_lora+keywords_tuned", "setfit+keywords_tuned"),
-            ("setfit_lora+keywords_tuned", "keywords")]
+            ("setfit_lora+keywords_tuned", "keywords"),
+            ("ensemble+keywords_tuned", "tfidf+keywords_tuned"), ("ensemble+keywords_tuned", "keywords"),
+            ("ensemble+keywords_tuned", "setfit+keywords_tuned"), ("ensemble_tuned", "tfidf_tuned")]
     pairs = [(a, b) for a, b in cand if a in preds and b in preds]
     rng = np.random.default_rng(seed)
     idx = [rng.integers(0, len(Y), len(Y)) for _ in range(B)]
@@ -389,6 +417,42 @@ def bootstrap_compare(Y, preds, seed=42, B=2000):
                      "ci_low": np.percentile(diffs, 2.5), "ci_high": np.percentile(diffs, 97.5),
                      "p_A_better": (diffs > 0).mean()})
     return pd.DataFrame(rows)
+
+
+def tune_ensemble(args, d, Y, K, results, per_all, preds):
+    """Blend two models' out-of-fold probabilities (default tfidf + setfit), nested like the rest of tune:
+    for each fold k the per-category mix weight, keyword weight and threshold are chosen on the OTHER folds."""
+    m1, m2 = [m.strip() for m in args.ensemble_of.split(",")]
+    oofs = []
+    for m in (m1, m2):
+        f = Path(paths.categorizer_result(f"oof_{m}.csv"))
+        if not f.exists():
+            print(f"  {f} missing - ensemble needs both: evaluate --models {m}")
+            return
+        oofs.append(pd.read_csv(f).set_index("slug").loc[d["slug"]])
+    if not (oofs[0]["fold"].to_numpy() == oofs[1]["fold"].to_numpy()).all():
+        raise SystemExit(f"oof_{m1}.csv and oof_{m2}.csv use different folds; re-run evaluate with the same --seed")
+    P1, P2 = (o[LABELS].to_numpy(float) for o in oofs)
+    fold = oofs[0]["fold"].to_numpy()
+    mixes = tuple(float(x) for x in args.mix_weights.split(","))
+    print(f"  ensemble = a * {m1} + (1 - a) * {m2}, a per category from {mixes}")
+    _, s = metrics(Y, at_least_one(0.5 * P1 + 0.5 * P2, 0.5), 0.5 * P1 + 0.5 * P2)
+    results.append({"model": "ensemble_even@0.5", **s})
+    for variant, KK in (("ensemble_tuned", None), ("ensemble+keywords_tuned", K)):
+        Yh, Pm, chosen = np.zeros_like(Y), np.zeros(Y.shape), []
+        for k in np.unique(fold):
+            tr, te = fold != k, fold == k
+            best = pick_mix(P1[tr], P2[tr], Y[tr], None if KK is None else KK[tr], mixes)
+            chosen.append(best)
+            Pm[te] = mix(P1[te], P2[te], best)
+            Yh[te] = apply_thresholds(Pm[te], [(w, t) for _, w, t in best], None if KK is None else KK[te])
+        per, s = metrics(Y, Yh, Pm)
+        results.append({"model": variant, **s}); per_all.append(per.assign(model=variant))
+        preds[variant] = Yh
+        pd.DataFrame([{"category": c, f"weight_{m1}": np.median([b[j][0] for b in chosen]),
+                       "keyword_weight": np.median([b[j][1] for b in chosen]),
+                       "threshold": np.median([b[j][2] for b in chosen])} for j, c in enumerate(LABELS)]
+                     ).to_csv(paths.categorizer_result(f"thresholds_{variant}.csv"), index=False)
 
 
 def cmd_tune(args):
@@ -402,6 +466,9 @@ def cmd_tune(args):
     per, summ = metrics(Y, K)
     results.append({"model": "keywords", **summ}); per_all.append(per.assign(model="keywords"))
     for name in [m.strip() for m in args.models.split(",") if m.strip() and m.strip() != "keywords"]:
+        if name == "ensemble":
+            tune_ensemble(args, d, Y, K, results, per_all, preds)
+            continue
         f = Path(paths.categorizer_result(f"oof_{name}.csv"))
         if not f.exists():
             print(f"  {f} missing - run: python 15_setfit_categorizer.py evaluate --models {name}")
@@ -553,6 +620,10 @@ if __name__ == "__main__":
                     help="body learning rate (default: SetFit's 2e-5 for full fine-tuning, 1e-4 with --lora)")
     ap.add_argument("--only-fold", type=int, default=None, help="evaluate: run just this fold (0-based)")
     ap.add_argument("--tag", default="", help="suffix for output files, e.g. _lora, so runs don't overwrite")
+    ap.add_argument("--mix-weights", default="0,0.25,0.5,0.75,1",
+                    help="ensemble: candidate weights on the first model ('0.5' = fixed even blend)")
+    ap.add_argument("--ensemble-of", default="tfidf,setfit",
+                    help="tune --models ...,ensemble: the two models whose out-of-fold probabilities are blended")
     ap.add_argument("--hybrid", action="store_true",
                     help="predict: model probability + keyword bonus with per-category thresholds from oof_<model>.csv")
     a = ap.parse_args()

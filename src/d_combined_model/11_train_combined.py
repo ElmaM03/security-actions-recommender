@@ -39,6 +39,10 @@ Run
   python 11_train_combined.py --split time
   python 11_train_combined.py --sources cardoen # Cardoen only, for comparison with step 6
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, json, warnings
 import numpy as np, pandas as pd, joblib
 from sklearn.calibration import CalibratedClassifierCV
@@ -62,9 +66,9 @@ p.add_argument("--exclude", default="credential_auth")
 p.add_argument("--no-lambdamart", action="store_true")
 p.add_argument("--no-calibration", action="store_true")
 p.add_argument("--seed", type=int, default=42)
-p.add_argument("--cardoen-labels", default="repo_category_matrix.csv",
+p.add_argument("--cardoen-labels", default=P.REPO_CATEGORY_MATRIX,
                help="Cardoen repo x category labels (use repo_category_matrix_setfit.csv after step 15)")
-p.add_argument("--deps-events", default="deps_usage_events.csv",
+p.add_argument("--deps-events", default=P.DEPS_USAGE_EVENTS,
                help="dependents labels (use deps_usage_events_setfit.csv after step 15)")
 p.add_argument("--pu-level", type=int, default=0,
                help="PU correction: a non-adopter at this need level or higher (12_need_scores.py) is "
@@ -72,13 +76,14 @@ p.add_argument("--pu-level", type=int, default=0,
 p.add_argument("--pu-score", type=float, default=0.0,
                help="PU correction by need score instead: non-adopters with need_<c> >= this are unlabeled")
 args = p.parse_args()
+args.cardoen_labels, args.deps_events = P.find(args.cardoen_labels), P.find(args.deps_events)
 SRC = {s.strip() for s in args.sources.split(",")}
 excluded = {c.strip() for c in args.exclude.split(",") if c.strip()}
 
 
 # =============================================================== data
 def load_cardoen():
-    f = pd.read_json("repo_features.jsonl", lines=True)
+    f = pd.read_json(P.REPO_FEATURES, lines=True)
     if "error" in f:
         f = f[f["error"].isna()]
     lab = pd.read_csv(args.cardoen_labels)
@@ -88,7 +93,7 @@ def load_cardoen():
 
 
 def load_deps(all_cats):
-    f = pd.read_json("deps_repo_features_strict.jsonl", lines=True)
+    f = pd.read_json(P.DEPS_REPO_FEATURES_STRICT, lines=True)
     ev = pd.read_csv(args.deps_events)
     ev = ev[ev["repository"].isin(f["repository"])]
     lab = pd.DataFrame(0, index=sorted(f["repository"]), columns=all_cats)
@@ -146,7 +151,7 @@ Xtr, Xte, Ytr, Yte = X[tr_idx], X[te_idx], Y[tr_idx], Y[te_idx]
 # ---- PU correction: per-category sample weights (1 = use, 0 = unlabeled) ----
 W = np.ones(Ytr.shape)
 if args.pu_level or args.pu_score:
-    ns = pd.read_csv("need_scores.csv").set_index("repository")
+    ns = pd.read_csv(P.NEED_SCORES).set_index("repository")
     repos_tr = df["repository"].iloc[tr_idx].to_numpy()
     for j, c in enumerate(cats):
         if f"level_{c}" not in ns:
@@ -338,19 +343,19 @@ if len(cal):
     print("\n=== Calibration (Brier, lower is better) ===")
     print(cal[cal.bin == "ALL"][["model", "brier"]].round(4).to_string(index=False))
 
-overall.round(4).to_csv("results_overall_combined.csv", index=False)
-per_cat.to_csv("results_per_category_combined.csv", index=False)
-cal.to_csv("results_calibration.csv", index=False)
-sig.to_csv("results_significance.csv", index=False)
+overall.round(4).to_csv(P.RESULTS_OVERALL_COMBINED, index=False)
+per_cat.to_csv(P.RESULTS_PER_CATEGORY_COMBINED, index=False)
+cal.to_csv(P.RESULTS_CALIBRATION, index=False)
+sig.to_csv(P.RESULTS_SIGNIFICANCE, index=False)
 
 # =============================================================== save
 common = {"feature_cols": fcols, "categories": cats, "knn_log_transform": True}
 joblib.dump({**common, "prevalence": prev, "gbm": gbms, "calibrators": calib, "scaler": scaler,
              "knn": knn, "knn_labels": Ytr, "knn_repos": df["repository"].iloc[tr_idx].tolist(),
-             "split": args.split}, "model_combined_train_only.joblib")
+             "split": args.split}, P.MODEL_COMBINED_TRAIN_ONLY)
 t = df.iloc[te_idx][["repository", "source"] + cats].copy()
 t["adopted_categories"] = [";".join(c for c in cats if r[c]) for _, r in t.iterrows()]
-t[["repository", "source", "adopted_categories"]].to_csv("test_repos_combined.csv", index=False)
+t[["repository", "source", "adopted_categories"]].to_csv(P.TEST_REPOS_COMBINED, index=False)
 
 scaler_all = StandardScaler().fit(logspace(X))
 Zall = np.clip(np.nan_to_num(scaler_all.transform(logspace(X))), -5, 5)
@@ -362,7 +367,7 @@ bundle = {**common, "prevalence": Y.mean(0),
           "scaler": scaler_all,
           "knn": NearestNeighbors(n_neighbors=args.k_neighbors, metric="cosine").fit(Zall),
           "knn_labels": Y, "knn_repos": df["repository"].tolist()}
-joblib.dump(bundle, "model_combined.joblib")
+joblib.dump(bundle, P.MODEL_COMBINED)
 print("\nSaved model_combined.joblib, model_combined_train_only.joblib, test_repos_combined.csv\n"
       "      results_overall_combined.csv, results_per_category_combined.csv,\n"
       "      results_calibration.csv, results_significance.csv")

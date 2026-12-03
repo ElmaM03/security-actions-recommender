@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-9_build_dependents_dataset.py
+09_build_dependents_dataset.py
 Turn dependents_merged.csv into a clean, leakage-safe training set:
   clean  -> filter repos, attach categories, drop non-security actions,
             remove repos already in Cardoen, de-duplicate
@@ -9,9 +9,9 @@ Turn dependents_merged.csv into a clean, leakage-safe training set:
             (the "before adoption" snapshot used for features)
 
   export GITHUB_TOKEN=ghp_...
-  python 9_build_dependents_dataset.py clean
-  caffeinate -i python 9_build_dependents_dataset.py adopt        # resumable, a few hours
-  python 9_build_dependents_dataset.py adopt --limit 50           # quick test first
+  python 09_build_dependents_dataset.py clean
+  caffeinate -i python 09_build_dependents_dataset.py adopt        # resumable, a few hours
+  python 09_build_dependents_dataset.py adopt --limit 50           # quick test first
 
 Inputs (same folder): dependents_merged.csv, actions_dataset.csv,
                       extra_actions.json, repos.csv (Cardoen)
@@ -21,8 +21,12 @@ Outputs:
   deps_usage_events.csv   repository, action_repo, slug, categories, adopt_commit,
                           adopt_date, path, status
   deps_repos.csv          same columns as Cardoen repos.csv, cutoff_commit = parent of
-                          the repo's FIRST security adoption -> feed to 5_fetch_repo_features
+                          the repo's FIRST security adoption -> feed to 05_fetch_repo_features
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, csv, json, os, re, sys, time
 from collections import defaultdict
 from pathlib import Path
@@ -75,13 +79,13 @@ def norm_cats(raw):
 
 def load_category_map():
     m, slug = {}, {}
-    cat = pd.read_csv("actions_dataset.csv")
+    cat = pd.read_csv(P.ACTIONS_DATASET_CSV)
     for _, r in cat.dropna(subset=["repo"]).iterrows():
         k = str(r["repo"]).lower()
         m.setdefault(k, norm_cats(r.get("categories")))
         slug.setdefault(k, r.get("slug", ""))
-    if Path("extra_actions.json").exists():
-        for repo, meta in json.loads(Path("extra_actions.json").read_text()).items():
+    if Path(P.EXTRA_ACTIONS).exists():
+        for repo, meta in json.loads(Path(P.EXTRA_ACTIONS).read_text()).items():
             k = repo.lower()
             if not m.get(k):
                 m[k] = norm_cats(meta.get("categories"))
@@ -99,7 +103,7 @@ def uses_regex(action_repo):
 
 # ============================================================== clean
 def cmd_clean(args):
-    d = pd.read_csv("dependents_merged.csv", low_memory=False)
+    d = pd.read_csv(P.DEPENDENTS_MERGED, low_memory=False)
     n0 = len(d)
     for c in ("found", "is_fork", "is_archived"):
         d[c] = d[c].map(to_bool)
@@ -118,7 +122,7 @@ def cmd_clean(args):
     d = d[d["categories"].map(len) > 0]
     print(f"security categories only: {len(d):,} rows")
 
-    card = set(pd.read_csv("repos.csv")["repository"].str.lower())
+    card = set(pd.read_csv(P.REPOS)["repository"].str.lower())
     d["k_repo"] = d["dep_repo"].str.lower()
     before = d["k_repo"].nunique()
     d = d[~d["k_repo"].isin(card)]
@@ -136,7 +140,7 @@ def cmd_clean(args):
     agg["slug"] = agg["k_action"].map(smap)
     agg["categories"] = agg["categories"].map(";".join)
     agg = agg.drop(columns=["k_repo", "k_action"])
-    agg.to_csv("deps_clean.csv", index=False)
+    agg.to_csv(P.DEPS_CLEAN, index=False)
 
     ex = agg.assign(c=agg.categories.str.split(";")).explode("c")
     print("\nrepos per category:")
@@ -296,7 +300,7 @@ def scan_histories(g, jobs, max_pages, cache_f, done):
 
 # ============================================================== adopt
 def cmd_adopt(args):
-    d = pd.read_csv("deps_clean.csv")
+    d = pd.read_csv(P.DEPS_CLEAN)
     if args.limit:
         keep = d["repository"].drop_duplicates().head(args.limit)
         d = d[d["repository"].isin(keep)]
@@ -309,7 +313,7 @@ def cmd_adopt(args):
     known = defaultdict(lambda: defaultdict(set))       # repo -> path -> {actions}
     for _, r in d[d["path"].notna()].iterrows():
         known[r["repository"]][r["path"]].add(r["action_repo"])
-    paths_f = Path("deps_paths_cache.json")
+    paths_f = Path(P.DEPS_PATHS_CACHE)
     found = json.loads(paths_f.read_text()) if paths_f.exists() else {}
     todo = {k: v for k, v in need.items() if k not in found}
     if todo:
@@ -335,7 +339,7 @@ def cmd_adopt(args):
             jobs.append((repo, p, acts))
 
     # 2) scan each workflow file's history
-    cache_f = Path("deps_adopt_cache.jsonl")
+    cache_f = Path(P.DEPS_ADOPT_CACHE)
     done = set()
     if cache_f.exists():
         for line in cache_f.open():
@@ -369,7 +373,7 @@ def cmd_adopt(args):
                      "path": (ev or {}).get("path") or r.get("path"), "status": status,
                      "sources": r.get("sources", "")})
     ev = pd.DataFrame(rows)
-    ev.to_csv("deps_usage_events.csv", index=False)
+    ev.to_csv(P.DEPS_USAGE_EVENTS, index=False)
     print("\nadoption lookup status:")
     print(ev["status"].value_counts().to_string())
 
@@ -397,7 +401,7 @@ def cmd_adopt(args):
         "cutoff_commit": firsts["cutoff_commit"],
         "n_security_actions": firsts["repository"].map(counts),
         "cutoff_type": "first_adoption_parent"})
-    out.to_csv("deps_repos.csv", index=False)
+    out.to_csv(P.DEPS_REPOS, index=False)
     print(f"\nWrote deps_usage_events.csv ({len(ev):,} rows) and deps_repos.csv "
           f"({len(out):,} repos with a clean pre-adoption cutoff)")
 

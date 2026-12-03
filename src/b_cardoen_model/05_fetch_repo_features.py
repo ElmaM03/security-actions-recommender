@@ -9,16 +9,20 @@ Needs:  export GITHUB_TOKEN=github_pat_xxx
 Input:  repos.csv (step 4), listing_details.jsonl (step 1)
 Output: repo_features.jsonl  (resumable; run again to continue)
 
-Run:    python 5_fetch_repo_features.py --negatives 10000
+Run:    python 05_fetch_repo_features.py --negatives 10000
         --negatives = how many never-adopted repos to sample (all adopters are always included)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, json, os, time
 import pandas as pd
 from repo_features import fetch, load_catalog
 
 p = argparse.ArgumentParser()
-p.add_argument("--repos", default="repos.csv")
-p.add_argument("--out", default="repo_features.jsonl")
+p.add_argument("--repos", default=P.REPOS)
+p.add_argument("--out", default=P.REPO_FEATURES)
 p.add_argument("--negatives", type=int, default=10000)
 p.add_argument("--batch", type=int, default=5)
 p.add_argument("--seed", type=int, default=42)

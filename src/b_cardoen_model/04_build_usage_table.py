@@ -16,19 +16,23 @@ Outputs: usage_events.csv          one row per (repository, security action): fi
          repo_action_matrix.csv    repository x action (0/1), actions used by >= --min-repos repos
          repo_category_matrix.csv  repository x category (0/1)  <- the labels for the model
 
-Run:     python 4_build_usage_table.py
+Run:     python 04_build_usage_table.py
          (takes a while: it streams through ~4M workflow file versions; progress is printed)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, collections, gzip, json, os, re, sys, tarfile
 import pandas as pd
 
 p = argparse.ArgumentParser()
-p.add_argument("--csv", default="workflows.csv.gz")
-p.add_argument("--tar", default="workflows.tar.gz")
-p.add_argument("--listing", default="listing_details.jsonl")
-p.add_argument("--actions", default="actions_dataset.jsonl")
+p.add_argument("--csv", default=P.WORKFLOWS_CSV)
+p.add_argument("--tar", default=P.WORKFLOWS_TAR)
+p.add_argument("--listing", default=P.LISTING_DETAILS)
+p.add_argument("--actions", default=P.ACTIONS_DATASET_JSONL)
 p.add_argument("--min-repos", type=int, default=20, help="min repos using an action to get its own matrix column")
-p.add_argument("--extra-actions", default="extra_actions.json",
+p.add_argument("--extra-actions", default=P.EXTRA_ACTIONS,
                help="well-known security actions missing from the Marketplace security category "
                     "(added only if their repo isn't already in the catalog)")
 args = p.parse_args()
@@ -169,7 +173,7 @@ active = latest[latest["git_change_type"] != "D"].dropna(subset=["slugs"]).explo
 current = set(zip(active["repository"], active["slugs"]))
 events["still_used"] = [(r, s) in current for r, s in zip(events["repository"], events["slug"])]
 events["categories"] = events["slug"].map(lambda s: ";".join(slug_cats.get(s, [])))
-events.to_csv("usage_events.csv", index=False)
+events.to_csv(P.USAGE_EVENTS, index=False)
 
 # ---------------- per-repo summary + cutoff commit ----------------
 repos = df.groupby("repository").agg(
@@ -187,7 +191,7 @@ repos["n_security_actions"] = events.groupby("repository").size()
 repos["n_security_actions"] = repos["n_security_actions"].fillna(0).astype(int)
 # cutoff_commit = first commit that added a security action. Features are taken from its
 # PARENT commit (state just before adoption). Empty = repo never adopted one -> use HEAD.
-repos.reset_index().to_csv("repos.csv", index=False)
+repos.reset_index().to_csv(P.REPOS, index=False)
 
 # ---------------- matrices ----------------
 all_repos = repos.index
@@ -196,14 +200,14 @@ keep = counts[counts >= args.min_repos].index
 am = (events[events["slug"].isin(keep)]
         .assign(v=1).pivot_table(index="repository", columns="slug", values="v", aggfunc="max")
         .reindex(all_repos).fillna(0).astype(int))
-am.reset_index().to_csv("repo_action_matrix.csv", index=False)
+am.reset_index().to_csv(P.REPO_ACTION_MATRIX, index=False)
 
 if slug_cats:
     ce = events.assign(cat=events["categories"].str.split(";")).explode("cat")
     ce = ce[ce["cat"].fillna("") != ""]
     cm = (ce.assign(v=1).pivot_table(index="repository", columns="cat", values="v", aggfunc="max")
             .reindex(all_repos).fillna(0).astype(int))
-    cm.reset_index().to_csv("repo_category_matrix.csv", index=False)
+    cm.reset_index().to_csv(P.REPO_CATEGORY_MATRIX, index=False)
 
 # ---------------- summary ----------------
 n = len(all_repos)

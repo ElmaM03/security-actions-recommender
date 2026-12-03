@@ -1,0 +1,4 @@
+# For src/e_categorizer/modal_run.py only (use .venv-modal, Python 3.14).
+# The Modal container installs its own pinned packages (see the image in modal_run.py).
+modal
+pandas

@@ -1,0 +1,43 @@
+
+Recommendations for python-attrs/attrs  (as of 2022-09-12, just before its first security action; model: gbm, model_without.joblib)
+
+1. sast   score 0.58   <-- HIT: adopted later
+   tip: CodeQL can also be enabled without a workflow file: Settings > Code security > Code scanning > Default setup.
+   - [recommended] CodeQL (GitHub code scanning)  (github/codeql-action, well-known, verified)
+     https://github.com/github/codeql-action
+   - [alternative] MegaLinter  (oxsecurity/megalinter, 2650 stars, verified)
+     https://github.com/marketplace/actions/megalinter
+   - [alternative] mobsfscan  (MobSF/mobsfscan, 801 stars, verified)
+     https://github.com/marketplace/actions/mobsfscan
+
+2. workflow hardening   score 0.13   (why: has CI workflows)   <-- HIT: adopted later
+   - [recommended] OSSF Scorecard action  (ossf/scorecard-action, well-known, verified)
+     https://github.com/marketplace/actions/ossf-scorecard-action
+   - [alternative] zizmor-action  (zizmorcore/zizmor-action, well-known)
+     https://github.com/marketplace/actions/zizmor-action
+   - [alternative] Harden-Runner  (step-security/harden-runner, well-known, verified, may be paid)
+     https://github.com/marketplace/actions/harden-runner
+
+3. dependency scanning   score 0.10   (why: Python project)   (not adopted)
+   tip: Also turn on Dependabot alerts (Settings > Code security) to be notified about vulnerable dependencies.
+   - [recommended] gh-action-pip-audit  (pypa/gh-action-pip-audit, well-known, verified)
+     https://github.com/marketplace/actions/gh-action-pip-audit
+   - [alternative] osv-scanner  (google/osv-scanner-action, well-known, verified)
+     https://github.com/marketplace/actions/osv-scanner
+   - [alternative] Snyk  (snyk/actions, well-known, verified, needs API key)
+     https://github.com/marketplace/actions/snyk
+
+4. provenance signing   score 0.08   (not adopted)
+   - [recommended] Attest Build Provenance  (actions/attest-build-provenance, well-known, verified)
+     https://github.com/marketplace/actions/attest-build-provenance
+   - [alternative] cosign-installer  (sigstore/cosign-installer, well-known, verified)
+     https://github.com/marketplace/actions/cosign-installer
+   - [alternative] SLSA GitHub generator  (slsa-framework/slsa-github-generator, well-known, verified)
+     https://github.com/slsa-framework/slsa-github-generator
+
+=== What the repo actually adopted later ===
+  sast                   recommended  x-codeql (2022-09-14)
+  workflow_hardening     recommended  harden-runner (2022-09-29), pinact (2025-05-29)
+Hits: 2/2 adopted categories were in the top 4 recommendations
+
+Low confidence (score < 0.05), not shown: dependency updates, sbom license, container scanning, secret scanning

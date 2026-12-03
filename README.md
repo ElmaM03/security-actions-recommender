@@ -1,0 +1,80 @@
+# Security GitHub Actions: adoption and recommendation pipeline
+
+## Layout
+
+```
+src/                 code (every data path lives in src/paths.py)
+  paths.py           single source of truth for file locations
+  repo_features.py   shared GitHub snapshot -> feature code (used by 05, 07)
+  a_marketplace/     00-03  scrape the Marketplace security category, build the action catalogue
+  b_cardoen_model/   04-07  usage table from the workflow dataset, first model, recommender
+  c_dependents/      08-10  code-search dependents dataset
+  d_combined_model/  11-12  need scores and combined model
+  e_categorizer/     13-15  hand labelling and SetFit categorizer (+ modal_run.py for GPUs)
+data/
+  raw/               scraped or downloaded inputs; never edit by hand
+  cache/             API caches (cs_cache/, deps_*_cache, scanner_evidence); safe to delete
+  interim/           built by the pipeline and read by later steps
+  config/            hand-maintained: extra_actions.json, category_overrides.json
+labels/              gold_labels.csv, adjudication/agreement files; sheets/ = labelling workbooks
+models/              cardoen/, combined/, setfit/
+results/
+  cardoen_model/     step 06 output (results_overall*.csv, test_repos.csv)
+  combined_model/    latest/ = most recent step 11 run; runs/<name>/ = saved experiment runs
+  categorizer/       step 15 output (oof_*, thresholds_*, categorizer_*)
+docs/examples/       example recommender outputs
+archive/             backups, exact duplicates and scraper debug pages; not used by any script
+```
+
+Scripts use absolute paths from `src/paths.py`, so you can run them from any folder:
+
+```bash
+source .venv/bin/activate
+python src/d_combined_model/11_train_combined.py --split time
+```
+
+A bare file name given as an argument is looked up in the project folders, so
+`--cardoen-labels repo_category_matrix_setfit.csv` finds `data/interim/repo_category_matrix_setfit.csv`.
+
+**Saving an experiment run:** step 11 always writes to `results/combined_model/latest/`. To keep a run,
+copy that folder to `results/combined_model/runs/<name>/`.
+
+## Pipeline (run order, with main inputs and outputs)
+
+| Step | Script | Reads | Writes |
+|---|---|---|---|
+| 00 | `a_marketplace/00_scrape_security_actions.py` | Marketplace website | `raw/marketplace_security.json` |
+| 01 | `a_marketplace/01_scrape_listing_details.py` | `raw/marketplace_security.json` | `raw/listing_details.jsonl` |
+| 01b | `a_marketplace/01b_fix_verified.py` | `raw/marketplace_verified.json` | updates `raw/listing_details.jsonl` (backup in `archive/backups/`) |
+| 02 | `a_marketplace/02_fetch_repo_metadata.py` | `raw/listing_details.jsonl` | `raw/repo_metadata.jsonl` |
+| 03 | `a_marketplace/03_build_dataset.py` | raw marketplace files, `config/category_overrides.json` | `interim/actions_dataset.{csv,jsonl}` |
+| 04 | `b_cardoen_model/04_build_usage_table.py` | `raw/workflows.*`, actions dataset | `interim/usage_events.csv`, `repos.csv`, `repo_*_matrix.csv` |
+| 04b | `b_cardoen_model/04b_pick_negative_cutoffs.py` | `interim/repos.csv`, `raw/workflows.csv.gz` | updates `interim/repos.csv` |
+| 05 | `b_cardoen_model/05_fetch_repo_features.py` | `interim/repos.csv` | `interim/repo_features.jsonl` |
+| 06 | `b_cardoen_model/06_train_model.py` | repo features, category matrix | `models/cardoen/`, `results/cardoen_model/` |
+| 06b | `b_cardoen_model/06b_train_without.py` | same as 06 | `models/cardoen/model_without.joblib` |
+| 07 | `b_cardoen_model/07_recommend.py owner/repo` | `models/cardoen/` | prints recommendations |
+| 08 | `c_dependents/08_code_search_dependents.py search/enrich/merge` | `raw/actions1.csv`, `raw/dependents1.csv` | `raw/cs_*`, `interim/dependents_merged.csv` |
+| 09 | `c_dependents/09_build_dependents_dataset.py clean/adopt` | `interim/dependents_merged.csv` | `interim/deps_clean.csv`, `deps_usage_events.csv`, `deps_repos.csv` |
+| 10 | `c_dependents/10_filter_deps_strict.py` | `interim/deps_repo_features.jsonl` | `interim/deps_repo_features_strict.jsonl` |
+| 12 | `d_combined_model/12_need_scores.py` | repo features, `cache/scanner_evidence.jsonl` | `interim/need_scores.csv`, `need_evidence.jsonl` |
+| 11 | `d_combined_model/11_train_combined.py` | features, labels, need scores | `models/combined/`, `results/combined_model/latest/` |
+| 13 | `e_categorizer/13_make_label_sheet.py` | actions dataset | `labels/sheets/label_sheet.xlsx` |
+| 14 | `e_categorizer/14_label_agreement.py agree/gold` | `labels/sheets/label_sheet_*.xlsx` | `labels/agreement_*.csv`, `adjudication_*.xlsx`, `gold_labels.csv` |
+| 15 | `e_categorizer/15_setfit_categorizer.py evaluate/tune/predict/relabel` | `labels/gold_labels.csv` | `results/categorizer/`, `interim/actions_setfit.csv`, `*_setfit.csv` |
+
+Step 12 (`rules`) must run before step 11 when you use `--pu-level`.
+
+## Running step 15 on Modal GPUs
+
+```bash
+.venv-modal/bin/python src/e_categorizer/modal_run.py evaluate --models setfit --iterations 10
+```
+
+Credentials come from `.env` (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`). The container runs the script in
+"flat" mode (`SOFTENG_FLAT=1`, every file in one folder), and outputs are downloaded to the folders listed above.
+
+## Environments
+
+- `.venv` (Python 3.9): everything except Modal. `pip install -r requirements.txt`
+- `.venv-modal` (Python 3.14): only `modal_run.py`. See `requirements-modal.txt`.

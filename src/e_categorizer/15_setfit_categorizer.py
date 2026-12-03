@@ -3,7 +3,7 @@
 15_setfit_categorizer.py - Stage 2: categorise security actions from their README (RQ1).
 
 Models (all evaluated on the SAME gold set with 5-fold cross-validation):
-  keywords   the current regex categories from 3_build_dataset.py      (baseline)
+  keywords   the current regex categories from 03_build_dataset.py      (baseline)
   tfidf      TF-IDF + one-vs-rest logistic regression                   (classic ML baseline)
   setfit     SetFit few-shot fine-tuning of a sentence transformer      (Gavel-style, main model)
              default all-MiniLM-L6-v2; try --model allenai/scibert_scivocab_uncased style
@@ -25,6 +25,10 @@ Run
   python 15_setfit_categorizer.py relabel
   add --models keywords,tfidf to skip SetFit (fast check)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, json, re, warnings
 from pathlib import Path
 import numpy as np, pandas as pd
@@ -51,7 +55,7 @@ def clean(t, n=1200):
 
 
 def load_readmes():
-    p, out = Path("repo_metadata.jsonl"), {}
+    p, out = Path(P.REPO_METADATA), {}
     if not p.exists():
         return out
     for line in p.open():
@@ -240,8 +244,8 @@ def metrics(Y, Yh, P=None):
 
 
 def load_gold():
-    gold = pd.read_csv("gold_labels.csv")
-    acts = pd.read_csv("actions_dataset.csv").drop_duplicates("slug")
+    gold = pd.read_csv(P.GOLD_LABELS)
+    acts = pd.read_csv(P.ACTIONS_DATASET_CSV).drop_duplicates("slug")
     d = gold[["slug"] + [c for c in LABELS if c in gold]].merge(
         acts[["slug", "title", "repo", "action_description", "categories"]], on="slug", how="left")
     for c in LABELS:
@@ -270,11 +274,11 @@ def cmd_evaluate(args):
             P = fit_predict_tfidf(X[tr], Y[tr], X[te]) if name == "tfidf" else \
                 fit_predict_setfit(X[tr], Y[tr], X[te], args)[0]
             part = pd.DataFrame(P, columns=LABELS).assign(slug=d["slug"].values[te], fold=args.only_fold)
-            part.to_csv(f"oofpart_{name}{args.tag}_{args.only_fold}.csv", index=False)
+            part.to_csv(P.categorizer_result(f"oofpart_{name}{args.tag}_{args.only_fold}.csv"), index=False)
             print(f"  saved oofpart_{name}{args.tag}_{args.only_fold}.csv")
             if name == "setfit" and TRAIN_LOG:
                 pd.DataFrame(TRAIN_LOG).assign(fold=args.only_fold + 1).to_csv(
-                    f"trainlogpart{args.tag}_{args.only_fold}.csv", index=False)
+                    P.categorizer_result(f"trainlogpart{args.tag}_{args.only_fold}.csv"), index=False)
         return
     for name in [m for m in models if m in ("tfidf", "setfit")]:
         P = np.zeros(Y.shape)
@@ -291,11 +295,11 @@ def cmd_evaluate(args):
         for k, (_, te) in enumerate(kf.split(X)):
             fold[te] = k
         oof = pd.DataFrame(P, columns=LABELS).assign(slug=d["slug"].values, fold=fold)
-        oof.to_csv(f"oof_{name}{args.tag}.csv", index=False)
+        oof.to_csv(P.categorizer_result(f"oof_{name}{args.tag}.csv"), index=False)
         print(f"  saved oof_{name}{args.tag}.csv")
         if name == "setfit" and TRAIN_LOG:
             pd.DataFrame(TRAIN_LOG).assign(fold=range(1, len(TRAIN_LOG) + 1)).to_csv(
-                f"setfit_training_log{args.tag}.csv", index=False)
+                P.categorizer_result(f"setfit_training_log{args.tag}.csv"), index=False)
             print(f"  saved setfit_training_log{args.tag}.csv (epochs run and validation loss per fold)")
     res = pd.DataFrame(results)
     per_all = pd.concat(per_all)
@@ -306,8 +310,8 @@ def cmd_evaluate(args):
     wide.insert(0, "support", per_all.groupby("category")["support"].first())
     print("\n=== F1 per category ===")
     print(wide.sort_values("support", ascending=False).to_string())
-    res.round(4).to_csv(f"categorizer_overall{args.tag}.csv", index=False)
-    per_all.round(4).to_csv(f"categorizer_per_category{args.tag}.csv", index=False)
+    res.round(4).to_csv(P.categorizer_result(f"categorizer_overall{args.tag}.csv"), index=False)
+    per_all.round(4).to_csv(P.categorizer_result(f"categorizer_per_category{args.tag}.csv"), index=False)
     print("\nWrote categorizer_overall.csv, categorizer_per_category.csv")
 
 
@@ -317,26 +321,26 @@ def cmd_merge(args):
     Y = d[LABELS].to_numpy(int)
     results, per_all = [], []
     for name in [m.strip() for m in args.models.split(",") if m.strip() in ("tfidf", "setfit")]:
-        parts = sorted(Path(".").glob(f"oofpart_{name}{args.tag}_*.csv"))
+        parts = sorted(Path(P.RESULTS_CATEGORIZER_DIR).glob(f"oofpart_{name}{args.tag}_*.csv"))
         if len(parts) != args.folds:
             raise SystemExit(f"expected {args.folds} parts for {name}{args.tag}, found {len(parts)}")
         oof = pd.concat([pd.read_csv(f) for f in parts]).set_index("slug").loc[d["slug"]].reset_index()
-        oof[LABELS + ["slug", "fold"]].to_csv(f"oof_{name}{args.tag}.csv", index=False)
+        oof[LABELS + ["slug", "fold"]].to_csv(P.categorizer_result(f"oof_{name}{args.tag}.csv"), index=False)
         P = oof[LABELS].to_numpy(float)
         per, summ = metrics(Y, at_least_one(P, args.threshold), P)
         results.append({"model": f"{name}{args.tag}", **summ}); per_all.append(per.assign(model=f"{name}{args.tag}"))
         print(f"  wrote oof_{name}{args.tag}.csv")
-        logs = sorted(Path(".").glob(f"trainlogpart{args.tag}_*.csv"))
+        logs = sorted(Path(P.RESULTS_CATEGORIZER_DIR).glob(f"trainlogpart{args.tag}_*.csv"))
         if name == "setfit" and logs:
             pd.concat([pd.read_csv(f) for f in logs]).sort_values("fold").to_csv(
-                f"setfit_training_log{args.tag}.csv", index=False)
+                P.categorizer_result(f"setfit_training_log{args.tag}.csv"), index=False)
             print(f"  wrote setfit_training_log{args.tag}.csv")
     if results:
         pd.set_option("display.width", 200)
         print(f"\n=== Overall at threshold {args.threshold} ({args.folds}-fold cross-validated) ===")
         print(pd.DataFrame(results).round(3).to_string(index=False))
-        pd.DataFrame(results).round(4).to_csv(f"categorizer_overall{args.tag}.csv", index=False)
-        pd.concat(per_all).round(4).to_csv(f"categorizer_per_category{args.tag}.csv", index=False)
+        pd.DataFrame(results).round(4).to_csv(P.categorizer_result(f"categorizer_overall{args.tag}.csv"), index=False)
+        pd.concat(per_all).round(4).to_csv(P.categorizer_result(f"categorizer_per_category{args.tag}.csv"), index=False)
 
 
 def pick_thresholds(P, Y, K=None, grid=np.round(np.arange(0.05, 0.96, 0.05), 2),
@@ -398,7 +402,7 @@ def cmd_tune(args):
     per, summ = metrics(Y, K)
     results.append({"model": "keywords", **summ}); per_all.append(per.assign(model="keywords"))
     for name in [m.strip() for m in args.models.split(",") if m.strip() and m.strip() != "keywords"]:
-        f = Path(f"oof_{name}.csv")
+        f = Path(P.categorizer_result(f"oof_{name}.csv"))
         if not f.exists():
             print(f"  {f} missing - run: python 15_setfit_categorizer.py evaluate --models {name}")
             continue
@@ -421,7 +425,7 @@ def cmd_tune(args):
             # thresholds actually used (median over folds) - report these in the paper
             pd.DataFrame([{"category": c, "keyword_weight": np.median([b[j][0] for b in chosen]),
                            "threshold": np.median([b[j][1] for b in chosen])} for j, c in enumerate(LABELS)]
-                         ).to_csv(f"thresholds_{variant}.csv", index=False)
+                         ).to_csv(P.categorizer_result(f"thresholds_{variant}.csv"), index=False)
     res = pd.DataFrame(results)
     per_all = pd.concat(per_all)
     pd.set_option("display.width", 200)
@@ -441,16 +445,16 @@ def cmd_tune(args):
         print("\n=== Paired bootstrap: macro-F1 difference (A - B), 2000 resamples of the 300 actions ===")
         print(boot.round(3).to_string(index=False))
         print("A CI that includes 0 means the difference is not clearly real on this gold set.")
-        boot.round(4).to_csv("categorizer_bootstrap.csv", index=False)
-    res.round(4).to_csv("categorizer_tuned_overall.csv", index=False)
-    per_all.round(4).to_csv("categorizer_tuned_per_category.csv", index=False)
+        boot.round(4).to_csv(P.categorizer_result("categorizer_bootstrap.csv"), index=False)
+    res.round(4).to_csv(P.categorizer_result("categorizer_tuned_overall.csv"), index=False)
+    per_all.round(4).to_csv(P.categorizer_result("categorizer_tuned_per_category.csv"), index=False)
     print("\nWrote categorizer_tuned_overall.csv, categorizer_tuned_per_category.csv, thresholds_*.csv")
 
 
 def cmd_predict(args):
     d = load_gold()
     readmes = load_readmes()
-    acts = pd.read_csv("actions_dataset.csv").drop_duplicates("slug").reset_index(drop=True)
+    acts = pd.read_csv(P.ACTIONS_DATASET_CSV).drop_duplicates("slug").reset_index(drop=True)
     Xg = np.array(build_text(d, readmes), dtype=object)
     Xa = np.array(build_text(acts, readmes), dtype=object)
     Y = d[LABELS].to_numpy(int)
@@ -458,18 +462,18 @@ def cmd_predict(args):
     print(f"training {model} on {len(d)} gold actions, labelling {len(acts):,} actions")
     if model == "setfit":
         P, m, _ = fit_predict_setfit(Xg, Y, Xa, args)
-        m.save_pretrained("setfit_categorizer")
+        m.save_pretrained(P.SETFIT_MODEL)
     else:
         P = fit_predict_tfidf(Xg, Y, Xa)
     source = model
     if args.hybrid:
-        f = Path(f"oof_{model}.csv")
+        f = Path(P.categorizer_result(f"oof_{model}.csv"))
         if not f.exists():
             raise SystemExit(f"{f} missing - run evaluate first")
         oof = pd.read_csv(f).set_index("slug").loc[d["slug"]]
         best = pick_thresholds(oof[LABELS].to_numpy(float), Y, keyword_matrix(d))   # chosen on all 300 oof rows
         pd.DataFrame([{"category": c, "keyword_weight": w, "threshold": t} for c, (w, t) in zip(LABELS, best)]
-                     ).to_csv(f"thresholds_final_{model}+keywords.csv", index=False)
+                     ).to_csv(P.categorizer_result(f"thresholds_final_{model}+keywords.csv"), index=False)
         Yh = apply_thresholds(P, best, keyword_matrix(acts))
         source = f"{model}+keywords"
     else:
@@ -484,7 +488,7 @@ def cmd_predict(args):
     out["source"] = np.where(gold_idx, "gold", source)
     for j, c in enumerate(LABELS):
         out[f"p_{c}"] = P[:, j].round(3)
-    out.to_csv("actions_setfit.csv", index=False)
+    out.to_csv(P.ACTIONS_SETFIT, index=False)
     kw, nw = keyword_matrix(acts), Yh
     changed = (kw != nw).any(axis=1).mean()
     print(f"\nWrote actions_setfit.csv; categories differ from keywords for {changed:.1%} of actions")
@@ -492,35 +496,35 @@ def cmd_predict(args):
 
 
 def cmd_relabel(args):
-    new = pd.read_csv("actions_setfit.csv").set_index("slug")["setfit_categories"].fillna("").to_dict()
-    by_repo = pd.read_csv("actions_setfit.csv").assign(k=lambda x: x.repo.str.lower()) \
+    new = pd.read_csv(P.ACTIONS_SETFIT).set_index("slug")["setfit_categories"].fillna("").to_dict()
+    by_repo = pd.read_csv(P.ACTIONS_SETFIT).assign(k=lambda x: x.repo.str.lower()) \
         .set_index("k")["setfit_categories"].fillna("").to_dict()
-    if Path("extra_actions.json").exists():               # well-known extras keep their curated labels
-        for repo, meta in json.loads(Path("extra_actions.json").read_text()).items():
+    if Path(P.EXTRA_ACTIONS).exists():               # well-known extras keep their curated labels
+        for repo, meta in json.loads(Path(P.EXTRA_ACTIONS).read_text()).items():
             cats = meta.get("categories") or []
             cats = ";".join("provenance_signing" if c == "provenance" else c for c in cats)
             new.setdefault(meta.get("slug", ""), cats)
             by_repo.setdefault(repo.lower(), cats)
     cats_model = [c for c in LABELS if c != "not_security"]
-    if Path("usage_events.csv").exists():
-        ue = pd.read_csv("usage_events.csv")
+    if Path(P.USAGE_EVENTS).exists():
+        ue = pd.read_csv(P.USAGE_EVENTS)
         rcol = next(c for c in ue.columns if c in ("repository", "repo"))
         scol = next((c for c in ue.columns if c in ("slug", "action_slug")), None)
         if scol is None:
             raise SystemExit(f"usage_events.csv has no slug column: {list(ue.columns)}")
-        old = pd.read_csv("repo_category_matrix.csv")
+        old = pd.read_csv(P.REPO_CATEGORY_MATRIX)
         mat = pd.DataFrame(0, index=old["repository"], columns=cats_model)
         for repo, slug in zip(ue[rcol], ue[scol]):
             for c in str(new.get(slug, "")).split(";"):
                 if c in mat.columns and repo in mat.index:
                     mat.at[repo, c] = 1
-        mat.rename_axis("repository").reset_index().to_csv("repo_category_matrix_setfit.csv", index=False)
+        mat.rename_axis("repository").reset_index().to_csv(P.REPO_CATEGORY_MATRIX_SETFIT, index=False)
         print(f"Wrote repo_category_matrix_setfit.csv ({len(mat):,} repos)")
         print(mat.sum().sort_values(ascending=False).to_string())
-    if Path("deps_usage_events.csv").exists():
-        de = pd.read_csv("deps_usage_events.csv")
+    if Path(P.DEPS_USAGE_EVENTS).exists():
+        de = pd.read_csv(P.DEPS_USAGE_EVENTS)
         de["categories"] = de["action_repo"].str.lower().map(by_repo).fillna(de["categories"])
-        de.to_csv("deps_usage_events_setfit.csv", index=False)
+        de.to_csv(P.DEPS_USAGE_EVENTS_SETFIT, index=False)
         print("Wrote deps_usage_events_setfit.csv")
     print("\nRetrain:  python 11_train_combined.py --cardoen-labels repo_category_matrix_setfit.csv "
           "--deps-events deps_usage_events_setfit.csv")

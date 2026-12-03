@@ -6,12 +6,16 @@ Output: actions_dataset.jsonl  (everything, incl. README, for later LLM use)
         actions_dataset.csv    (flat features, for R / pandas / ML)
 
 Run:    python -m pip install pyyaml
-        python 3_build_dataset.py
+        python 03_build_dataset.py
 
 Categories come from keyword rules (v2): precise phrases matched mostly in the name/description.
 'other' = not a security scanner (e.g. SSL certs, VPN setup); 'general_security' = security-related but unclear which kind.
 Hand-check a sample (~100-150 actions) and report the accuracy, or relabel with an LLM.
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import csv, json, re
 from datetime import datetime, timezone
 import yaml
@@ -105,14 +109,14 @@ def days_since(iso):
 def load_jsonl(path):
     return {r["slug"]: r for r in (json.loads(l) for l in open(path) if l.strip())}
 
-listing = {r["slug"]: r for r in json.load(open("marketplace_security.json"))}
-details = load_jsonl("listing_details.jsonl")
-meta = load_jsonl("repo_metadata.jsonl")
+listing = {r["slug"]: r for r in json.load(open(P.MARKETPLACE_SECURITY))}
+details = load_jsonl(P.LISTING_DETAILS)
+meta = load_jsonl(P.REPO_METADATA)
 
 import os
 OVERRIDES = {}
-if os.path.exists("category_overrides.json"):
-    OVERRIDES = {k: v for k, v in json.load(open("category_overrides.json")).items() if not k.startswith("_")}
+if os.path.exists(P.CATEGORY_OVERRIDES):
+    OVERRIDES = {k: v for k, v in json.load(open(P.CATEGORY_OVERRIDES)).items() if not k.startswith("_")}
     print(f"Applying {len(OVERRIDES)} manual category overrides from category_overrides.json")
 
 full_rows, flat_rows = [], []
@@ -196,11 +200,11 @@ for slug, base in listing.items():
                           else json.dumps(v) if isinstance(v, dict) else v)
                       for k, v in row.items() if k != "usage_example"})
 
-with open("actions_dataset.jsonl", "w") as f:
+with open(P.ACTIONS_DATASET_JSONL, "w") as f:
     for r in full_rows:
         f.write(json.dumps(r) + "\n")
 if flat_rows:
-    with open("actions_dataset.csv", "w", newline="") as f:
+    with open(P.ACTIONS_DATASET_CSV, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(flat_rows[0].keys()))
         w.writeheader()
         w.writerows(flat_rows)

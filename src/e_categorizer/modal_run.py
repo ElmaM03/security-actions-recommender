@@ -4,40 +4,51 @@ Run it with .venv-modal (Python 3.14 + current modal client; the old .venv's Pyt
 install modal 1.2.6, which is too old for the workspace's image builder):
     source .venv-modal/bin/activate        # or call .venv-modal/bin/python directly
 
-Usage (same arguments as 15_setfit_categorizer.py, plus --gpu):
-    python modal_run.py evaluate --models setfit --iterations 10
-    python modal_run.py evaluate --models setfit --iterations 10 --lora --tag _lora
-    python modal_run.py tune --models tfidf,setfit,setfit_lora
-    python modal_run.py predict --models setfit --hybrid --iterations 10
-    python modal_run.py evaluate --models setfit --gpu L4        # other GPU types: T4 (default), L4, A10G
+Usage (same arguments as 15_setfit_categorizer.py, plus --gpu; run from any folder):
+    python src/e_categorizer/modal_run.py evaluate --models setfit --iterations 10
+    python src/e_categorizer/modal_run.py evaluate --models setfit --iterations 10 --lora --tag _lora
+    python src/e_categorizer/modal_run.py tune --models tfidf,setfit,setfit_lora
+    python src/e_categorizer/modal_run.py predict --models setfit --hybrid --iterations 10
+    python src/e_categorizer/modal_run.py evaluate --models setfit --gpu L4   # other GPUs: T4 (default), L4, A10G
 
 What happens:
   * Modal credentials are read from .env (MODAL_TOKEN_ID and MODAL_TOKEN_SECRET).
-  * The script and its input files are uploaded to a Modal Volume ("setfit-runs"), one folder per run.
+  * The script, paths.py and its input files are uploaded to a Modal Volume ("setfit-runs"), one folder per run.
   * evaluate: each cross-validation fold trains on its own GPU at the same time, then a small CPU job
     merges the folds and prints the results. keywords/tfidf (no GPU needed) run in a CPU job.
   * predict: one GPU job trains the final model on all gold actions and labels the catalogue.
   * tune: a CPU job (no training, takes seconds).
-  * Every output file is downloaded back into this folder, exactly as if you had run 15 locally.
+  * The container runs 15 in "flat" mode (SOFTENG_FLAT=1: every file in one folder). Every output is
+    downloaded back to where a local run of 15 would put it (results/categorizer/, data/interim/,
+    models/setfit/).
   * The Hugging Face model download is cached in a second Volume ("setfit-hf-cache"), so it happens once.
 
-relabel stays local (python 15_setfit_categorizer.py relabel): it only needs pandas and big local files.
+relabel stays local (python src/e_categorizer/15_setfit_categorizer.py relabel): it only needs pandas and big local files.
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+try:
+    import paths as P  # noqa: E402
+except ImportError:    # inside the Modal container: only this file is shipped, paths are not needed there
+    P = None
 import os
 import sys
 import time
 from pathlib import Path
 
-SCRIPT = "15_setfit_categorizer.py"
-INPUTS = ["gold_labels.csv", "actions_dataset.csv", "repo_metadata.jsonl"]   # oof_*.csv are added below
+SCRIPT = "15_setfit_categorizer.py"                       # name inside the container
+SCRIPT_LOCAL = _Path(__file__).resolve().parent / SCRIPT
+PATHS_LOCAL = _Path(__file__).resolve().parents[1] / "paths.py"
+INPUTS = [P.GOLD_LABELS, P.ACTIONS_DATASET_CSV, P.REPO_METADATA]   # oof_*.csv are added below
 GPU_DEFAULT = "T4"
 TIMEOUT = 8 * 60 * 60          # seconds per job (Modal allows up to 24 h)
 
 
 # ------------------------------------------------------------------ credentials (.env)
-def load_env(path=".env"):
+def load_env(path=None):
     """Copy MODAL_* values from .env into the environment (never printed)."""
-    p = Path(path)
+    p = Path(path or P.ENV_FILE)
     if not p.exists():
         return
     for line in p.read_text().splitlines():
@@ -93,7 +104,8 @@ def _run_in_container(run_id: str, argv: list) -> dict:
     print(f"[modal] device: {dev} | running: python {SCRIPT} {' '.join(argv)}", flush=True)
 
     t0 = time.time()
-    proc = subprocess.run([sys.executable, "-u", SCRIPT, *argv], cwd=work)
+    env = {**os.environ, "SOFTENG_FLAT": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    proc = subprocess.run([sys.executable, "-u", SCRIPT, *argv], cwd=work, env=env)
     print(f"[modal] finished in {(time.time() - t0) / 60:.1f} min (exit code {proc.returncode})", flush=True)
     hf_vol.commit()                                     # keep the downloaded model for next time
     if proc.returncode != 0:
@@ -104,6 +116,8 @@ def _run_in_container(run_id: str, argv: list) -> dict:
         if not f.is_file():
             continue
         rel = str(f.relative_to(work))
+        if "__pycache__" in rel:
+            continue
         if rel in before and f.stat().st_mtime == before[rel]:
             continue                                    # unchanged input
         if rel.startswith("setfit_categorizer/"):        # the saved model is large: keep it in the Volume
@@ -155,10 +169,12 @@ def drop_opt(argv, name):
 
 
 def upload(run_id):
-    files = [SCRIPT] + [f for f in INPUTS if Path(f).exists()] + sorted(str(p) for p in Path(".").glob("oof_*.csv"))
-    missing = [f for f in [SCRIPT, "gold_labels.csv", "actions_dataset.csv"] if not Path(f).exists()]
+    oofs = sorted(str(p) for p in Path(P.RESULTS_CATEGORIZER_DIR).glob("oof_*.csv"))
+    files = [str(SCRIPT_LOCAL), str(PATHS_LOCAL)] + [f for f in INPUTS if Path(f).exists()] + oofs
+    missing = [f for f in [str(SCRIPT_LOCAL), str(PATHS_LOCAL), P.GOLD_LABELS, P.ACTIONS_DATASET_CSV]
+               if not Path(f).exists()]
     if missing:
-        raise SystemExit(f"missing in this folder: {', '.join(missing)}")
+        raise SystemExit(f"missing: {', '.join(missing)}")
     with runs_vol.batch_upload(force=True) as batch:
         for f in files:
             batch.put_file(f, f"/{run_id}/{Path(f).name}")
@@ -174,17 +190,26 @@ def stack_csv(first: bytes, second: bytes) -> bytes:
     return df.to_csv(index=False).encode()
 
 
+def local_dest(rel: str) -> Path:
+    """Where a file the container wrote (flat name) belongs in the project."""
+    if rel.startswith("setfit_categorizer/"):
+        return Path(P.MODELS_SETFIT_DIR) / rel
+    if rel == Path(P.ACTIONS_SETFIT).name:
+        return Path(P.ACTIONS_SETFIT)
+    return Path(P.categorizer_result(rel))              # oof_*, thresholds_*, categorizer_*, logs
+
+
 def save(outputs, run_id):
     n = 0
     for rel, data in outputs.items():
+        dest = local_dest(rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         if data is None:                                # stored in the Volume: download it
-            Path(rel).parent.mkdir(parents=True, exist_ok=True)
-            with open(rel, "wb") as fh:
+            with open(dest, "wb") as fh:
                 for chunk in runs_vol.read_file(f"/{run_id}/{rel}"):
                     fh.write(chunk)
         else:
-            Path(rel).parent.mkdir(parents=True, exist_ok=True)
-            Path(rel).write_bytes(data)
+            dest.write_bytes(data)
         n += 1
     return n
 
@@ -228,7 +253,7 @@ def main():
                 with runs_vol.batch_upload(force=True) as batch:   # give the parts to the merge job
                     for rel in outputs:
                         if rel.startswith(("oofpart_", "trainlogpart")):
-                            batch.put_file(rel, f"/{run_id}/{rel}")
+                            batch.put_file(str(local_dest(rel)), f"/{run_id}/{rel}")
                 merged = run_cpu.remote(run_id, ["merge", "--models", "setfit", "--folds", str(folds)]
                                         + (["--tag", tag] if tag else []))
                 outputs.update(merged)
@@ -246,11 +271,11 @@ def main():
             outputs = run_cpu.remote(run_id, argv)
 
     n = save(outputs, run_id)
-    for f in Path(".").glob("oofpart_*.csv"):          # per-fold parts were merged; tidy up
+    res_dir = Path(P.RESULTS_CATEGORIZER_DIR)
+    for f in [*res_dir.glob("oofpart_*.csv"), *res_dir.glob("trainlogpart*.csv")]:   # merged; tidy up
         f.unlink()
-    for f in Path(".").glob("trainlogpart*.csv"):
-        f.unlink()
-    print(f"[local] done in {(time.time() - t0) / 60:.1f} min; {n} output files saved in this folder")
+    print(f"[local] done in {(time.time() - t0) / 60:.1f} min; {n} output files saved "
+          f"(results/categorizer/, data/interim/, models/setfit/)")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,16 @@
 """
 Step 6b: train a model that has NEVER seen one (or more) specific repos, for a fair backtest
-of exactly those repos (leave-one-out). Same features, categories and settings as 6_train_model.py.
+of exactly those repos (leave-one-out). Same features, categories and settings as 06_train_model.py.
 
-Run:    python 6b_train_without.py python-attrs/attrs
-        python 7_recommend.py python-attrs/attrs --before-adoption --bundle model_without.joblib 2>/dev/null
+Run:    python 06b_train_without.py python-attrs/attrs
+        python 07_recommend.py python-attrs/attrs --before-adoption --bundle model_without.joblib 2>/dev/null
 
-Several repos at once:  python 6b_train_without.py python-attrs/attrs reconurge/flowsint
+Several repos at once:  python 06b_train_without.py python-attrs/attrs reconurge/flowsint
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse
 import numpy as np, pandas as pd, joblib
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -15,12 +19,12 @@ from sklearn.preprocessing import StandardScaler
 
 p = argparse.ArgumentParser()
 p.add_argument("repos", nargs="+", help="repos to leave out of training (owner/name)")
-p.add_argument("--features", default="repo_features.jsonl")
-p.add_argument("--labels", default="repo_category_matrix.csv")
+p.add_argument("--features", default=P.REPO_FEATURES)
+p.add_argument("--labels", default=P.REPO_CATEGORY_MATRIX)
 p.add_argument("--min-pos", type=int, default=100)
 p.add_argument("--exclude", default="credential_auth")
 p.add_argument("--k-neighbors", type=int, default=50)
-p.add_argument("--out", default="model_without.joblib")
+p.add_argument("--out", default=P.MODEL_WITHOUT)
 args = p.parse_args()
 
 feat = pd.read_json(args.features, lines=True)
@@ -57,4 +61,4 @@ joblib.dump({
     "knn_labels": Y, "knn_repos": train["repository"].tolist(),
     "left_out": sorted(found),
 }, args.out)
-print(f"Saved {args.out}. Fair backtest:\n  python 7_recommend.py {args.repos[0]} --before-adoption --bundle {args.out} 2>/dev/null")
+print(f"Saved {args.out}. Fair backtest:\n  python 07_recommend.py {args.repos[0]} --before-adoption --bundle {args.out} 2>/dev/null")

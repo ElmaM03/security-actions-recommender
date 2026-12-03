@@ -3,21 +3,25 @@ Fix the verified_creator flag in listing_details.jsonl.
 
 1. Scrape the Marketplace with the "Verified creators" filter into marketplace_verified.json
    (same scraper as before, just a different BASE url and OUT file).
-2. Run:  python fix_verified.py
+2. Run:  python 01b_fix_verified.py
    Every slug in marketplace_verified.json gets verified_creator = true; all others false.
    A backup of the old file is kept as listing_details.backup.jsonl.
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import json, shutil
 
-verified = {r["slug"] for r in json.load(open("marketplace_verified.json"))}
+verified = {r["slug"] for r in json.load(open(P.MARKETPLACE_VERIFIED))}
 print(f"{len(verified)} verified actions in marketplace_verified.json")
 
-shutil.copy("listing_details.jsonl", "listing_details.backup.jsonl")
-rows = [json.loads(l) for l in open("listing_details.jsonl") if l.strip()]
+shutil.copy(P.LISTING_DETAILS, P.LISTING_DETAILS_BACKUP)
+rows = [json.loads(l) for l in open(P.LISTING_DETAILS) if l.strip()]
 missing = verified - {r["slug"] for r in rows}
 for r in rows:
     r["verified_creator"] = r["slug"] in verified
-with open("listing_details.jsonl", "w") as f:
+with open(P.LISTING_DETAILS, "w") as f:
     for r in rows:
         f.write(json.dumps(r) + "\n")
 

@@ -1,0 +1,31 @@
+
+Recommendations for Vita3K/Vita3K  (model: knn)
+Already uses: x-codeql
+Categories already covered (skipped): dependency_updates, sast
+Most similar training repos: ros-controls/ros2_control, precice/precice, lizardbyte/sunshine, ros-controls/ros2_controllers, sofa-framework/sofa
+
+1. workflow hardening   score 0.16   (why: uses pull_request_target; workflows use secrets; has CI workflows)
+   - [recommended] OSSF Scorecard action  (ossf/scorecard-action, well-known, verified)
+     https://github.com/marketplace/actions/ossf-scorecard-action
+   - [alternative] Harden-Runner  (step-security/harden-runner, well-known, verified, may be paid)
+     https://github.com/marketplace/actions/harden-runner
+   - [alternative] zizmor-action  (zizmorcore/zizmor-action, well-known)
+     https://github.com/marketplace/actions/zizmor-action
+
+2. provenance signing   score 0.10
+   - [recommended] Attest Build Provenance  (actions/attest-build-provenance, well-known, verified)
+     https://github.com/marketplace/actions/attest-build-provenance
+   - [alternative] cosign-installer  (sigstore/cosign-installer, well-known, verified)
+     https://github.com/marketplace/actions/cosign-installer
+   - [alternative] SLSA GitHub generator  (slsa-framework/slsa-github-generator, well-known, verified)
+     https://github.com/slsa-framework/slsa-github-generator
+
+3. container scanning   score 0.06
+   - [recommended] Aqua Security Trivy  (aquasecurity/trivy-action, well-known, verified)
+     https://github.com/marketplace/actions/aqua-security-trivy
+   - [alternative] Anchore Container Scan  (anchore/scan-action, well-known, verified)
+     https://github.com/marketplace/actions/anchore-container-scan
+   - [alternative] Docker Scout  (docker/scout-action, well-known, verified)
+     https://github.com/marketplace/actions/docker-scout
+
+Low confidence (score < 0.05), not shown: dependency scanning, sbom license, secret scanning

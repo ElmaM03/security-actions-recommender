@@ -1,8 +1,13 @@
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import json, os, time
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 BASE = "https://github.com/marketplace?type=actions&category=security"
-OUT = "marketplace_security.json"
+OUT = P.MARKETPLACE_SECURITY
+STUCK_PNG = f"{P.DEBUG_DIR}/stuck.png"
 NEXT = 'a:text-is("Next"):visible, button:text-is("Next"):visible'
 DELAY_NEW = 4      # seconds between pages with new data
 DELAY_SKIP = 1.5   # seconds when fast-forwarding through already-saved pages
@@ -32,9 +37,9 @@ def wait_for_results(page, prev_first=None, timeout=20000):
 def recover(page):
     """Back off, reload, and wait for results to appear again."""
     for wait in BACKOFF:
-        page.screenshot(path="stuck.png", full_page=True)
+        page.screenshot(path=STUCK_PNG, full_page=True)
         why = "looks rate-limited" if looks_blocked(page) else "results didn't load"
-        print(f"  {why}; waiting {wait}s then reloading (see stuck.png)")
+        print(f"  {why}; waiting {wait}s then reloading (see {STUCK_PNG})")
         time.sleep(wait)
         page.reload()
         try:

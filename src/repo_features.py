@@ -1,6 +1,6 @@
 """
 Shared code: fetch a repo snapshot through the GitHub GraphQL API and turn it into features.
-Used by 5_fetch_repo_features.py (training data) and 7_recommend.py (new repos).
+Used by 05_fetch_repo_features.py (training data) and 07_recommend.py (new repos).
 
 Model features start with "f_". Columns starting with "x_" are kept for reference
 (e.g. tools already installed) but must NOT be used as model inputs.
@@ -8,6 +8,7 @@ Model features start with "f_". Columns starting with "x_" are kept for referenc
 import json, math, os, re, time
 from datetime import datetime, timezone
 import requests
+import paths as P
 
 SNAP = """
 fragment SNAP on Commit {
@@ -170,7 +171,7 @@ def fetch(batch, token, catalog=None):
         out.append(row)
     return out, (data.get("rateLimit") or {})
 
-def load_catalog(path="listing_details.jsonl", extra="extra_actions.json"):
+def load_catalog(path=P.LISTING_DETAILS, extra=P.EXTRA_ACTIONS):
     cat = {}
     if os.path.exists(path):
         for line in open(path):

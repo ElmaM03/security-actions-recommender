@@ -9,9 +9,13 @@ Step 7: recommend security actions for any public repo.
 Needs:  export GITHUB_TOKEN=github_pat_xxx
 Input:  model.joblib (step 6), actions_dataset.jsonl (step 3), listing_details.jsonl (step 1)
 
-Run:    python 7_recommend.py owner/repo
-        python 7_recommend.py owner/repo --model knn --k 3
+Run:    python 07_recommend.py owner/repo
+        python 07_recommend.py owner/repo --model knn --k 3
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
+import paths as P  # noqa: E402
 import argparse, json, math, os
 import numpy as np, joblib
 from repo_features import fetch, load_catalog
@@ -31,24 +35,24 @@ p.add_argument("--bundle", default=None,
 args = p.parse_args()
 
 import pandas as pd
-bundle_path = args.bundle or ("model_train_only.joblib" if args.before_adoption else "model.joblib")
+bundle_path = P.find(args.bundle) or (P.MODEL_TRAIN_ONLY if args.before_adoption else P.MODEL)
 bundle = joblib.load(bundle_path)
 cutoff = None
 if args.before_adoption:
-    repos_df = pd.read_csv("repos.csv", dtype={"cutoff_commit": str})
+    repos_df = pd.read_csv(P.REPOS, dtype={"cutoff_commit": str})
     row = repos_df[repos_df["repository"].str.lower() == args.repo.lower()]
     if row.empty or row.iloc[0]["n_security_actions"] == 0 or pd.isna(row.iloc[0]["cutoff_commit"]):
         exit(f"{args.repo} has no adoption cutoff in repos.csv (it never adopted a catalog security action).")
     cutoff = row.iloc[0]["cutoff_commit"]
-    if os.path.exists("test_repos.csv") and bundle_path == "model_train_only.joblib":
-        test_set = set(pd.read_csv("test_repos.csv")["repository"].str.lower())
+    if os.path.exists(P.TEST_REPOS) and bundle_path == P.MODEL_TRAIN_ONLY:
+        test_set = set(pd.read_csv(P.TEST_REPOS)["repository"].str.lower())
         if args.repo.lower() not in test_set:
             print("NOTE: this repo was in the TRAINING split, so the result is optimistic. "
                   "Pick one from test_repos.csv for a fair test.")
 catalog = load_catalog()
-actions = [json.loads(l) for l in open("actions_dataset.jsonl") if l.strip()]
+actions = [json.loads(l) for l in open(P.ACTIONS_DATASET_JSONL) if l.strip()]
 known_repos = {a["repo"].lower() for a in actions}
-extras = json.load(open("extra_actions.json")) if os.path.exists("extra_actions.json") else {}
+extras = json.load(open(P.EXTRA_ACTIONS)) if os.path.exists(P.EXTRA_ACTIONS) else {}
 extras = {k.lower(): v for k, v in extras.items()}
 for a in actions:                       # well-known actions that ARE in the Marketplace data
     info = extras.get(a["repo"].lower())
@@ -164,8 +168,8 @@ hidden = [c for c, p_ in ranked if p_ < args.min_score]
 if not shown:
     print("\nNo category scored above --min-score; the repo looks well covered for what the model can predict.")
 adopted = {}
-if args.before_adoption and os.path.exists("usage_events.csv"):
-    ev = pd.read_csv("usage_events.csv")
+if args.before_adoption and os.path.exists(P.USAGE_EVENTS):
+    ev = pd.read_csv(P.USAGE_EVENTS)
     ev = ev[ev["repository"].str.lower() == args.repo.lower()]
     for r in ev.itertuples():
         for c in str(r.categories if isinstance(r.categories, str) else "").split(";"):

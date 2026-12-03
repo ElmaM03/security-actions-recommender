@@ -1,0 +1,18 @@
+# data and artefacts (large; not tracked)
+data/
+models/
+results/
+labels/
+archive/
+checkpoints/
+
+# environments and secrets
+.venv/
+.venv-modal/
+.env
+
+# OS / editor clutter
+.DS_Store
+~$*
+__pycache__/
+*.pyc

@@ -1,0 +1,14 @@
+# Plain look for app/app.py (read when streamlit is started from the project folder)
+[theme]
+base = "light"
+primaryColor = "#333333"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f4f4"
+textColor = "#111111"
+font = "sans serif"
+
+[client]
+toolbarMode = "viewer"     # hides the Deploy button and developer menu
+
+[browser]
+gatherUsageStats = false

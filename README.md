@@ -5,6 +5,7 @@
 ```
 src/                 code (every data path lives in src/paths.py)
   paths.py           single source of truth for file locations
+  recommender.py     recommendation logic shared by step 07 and the web app
   repo_features.py   shared GitHub snapshot -> feature code (used by 05, 07)
   a_marketplace/     00-03  scrape the Marketplace security category, build the action catalogue
   b_cardoen_model/   04-07  usage table from the workflow dataset, first model, recommender
@@ -24,7 +25,8 @@ results/
   combined_model/    latest/ = most recent step 11 run; runs/<name>/ = saved experiment runs
   categorizer/       step 15 output (oof_*, thresholds_*, categorizer_*)
   rq3_associations/  step 16 output (odds_ratios.csv, model_summary.csv, odds_ratio_heatmap.png)
-docs/examples/       example recommender outputs
+app/app.py           Streamlit web demo (Recommend + Backtest tabs)
+docs/examples/       saved repo snapshots for offline demos (*_features.json)
 archive/             backups, exact duplicates and scraper debug pages; not used by any script
 ```
 
@@ -55,7 +57,7 @@ copy that folder to `results/combined_model/runs/<name>/`.
 | 05 | `b_cardoen_model/05_fetch_repo_features.py` | `interim/repos.csv` | `interim/repo_features.jsonl` |
 | 06 | `b_cardoen_model/06_train_model.py` | repo features, category matrix | `models/cardoen/`, `results/cardoen_model/` |
 | 06b | `b_cardoen_model/06b_train_without.py` | same as 06 | `models/cardoen/model_without.joblib` |
-| 07 | `b_cardoen_model/07_recommend.py owner/repo` | `models/cardoen/` | prints recommendations |
+| 07 | `b_cardoen_model/07_recommend.py owner/repo` | `models/combined/` (falls back to `models/cardoen/`), `interim/actions_setfit.csv` | prints recommendations |
 | 08 | `c_dependents/08_code_search_dependents.py search/enrich/merge` | `raw/actions1.csv`, `raw/dependents1.csv` | `raw/cs_*`, `interim/dependents_merged.csv` |
 | 09 | `c_dependents/09_build_dependents_dataset.py clean/adopt` | `interim/dependents_merged.csv` | `interim/deps_clean.csv`, `deps_usage_events.csv`, `deps_repos.csv` |
 | 10 | `c_dependents/10_filter_deps_strict.py` | `interim/deps_repo_features.jsonl` | `interim/deps_repo_features_strict.jsonl` |
@@ -67,6 +69,38 @@ copy that folder to `results/combined_model/runs/<name>/`.
 | 16 | `f_associations/16_adoption_regression.py` | repo features, `interim/repo_category_matrix_setfit.csv` | `results/rq3_associations/` |
 
 Step 12 (`rules`) must run before step 11 when you use `--pu-level`.
+
+## Demo: recommending actions for a repo
+
+Step 07 uses the combined model from step 11 (trained on the TF-IDF + keywords hybrid labels) and
+picks actions using the same hybrid catalogue labels. Hand-curated actions in
+`data/config/extra_actions.json` keep their curated categories.
+
+```bash
+python src/b_cardoen_model/07_recommend.py python-attrs/attrs --features-json docs/examples/demo_attrs_features.json   # offline
+GITHUB_TOKEN=... python src/b_cardoen_model/07_recommend.py owner/repo                                                # live
+GITHUB_TOKEN=... python src/b_cardoen_model/07_recommend.py owner/repo --before-adoption                              # backtest
+```
+
+Pick backtest repos from `results/combined_model/latest/test_repos_combined.csv` (held out from training).
+The old Cardoen-only demo: add `--bundle model.joblib --catalog-labels keyword`.
+
+### Web app
+
+```bash
+.venv/bin/streamlit run app/app.py
+```
+
+Opens at http://localhost:8501.
+- **Recommend tab:** type `owner/repo`; this needs a GitHub token, entered in the sidebar or set as
+  `GITHUB_TOKEN`. Or pick a saved example, which works offline. After a live lookup, "Save as an
+  offline example" writes the snapshot to `docs/examples/`, so you can prepare demo repos in advance.
+- **Backtest tab:** pick one of about 2,500 held-out repos. The app shows what the model would have
+  recommended just before the repo's first security action, next to what the repo actually adopted.
+  It runs offline from saved snapshots.
+
+The app and step 07 use the same code (`src/recommender.py`), so they always give the same answers.
+Run it on your own machine only; don't host it publicly with your token.
 
 ## Running step 15 on Modal GPUs
 

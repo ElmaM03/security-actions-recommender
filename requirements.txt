@@ -85,3 +85,5 @@ yarl==1.22.0
 matplotlib==3.9.4
 patsy==1.0.3
 statsmodels==0.14.6
+altair==5.5.0
+streamlit==1.50.0

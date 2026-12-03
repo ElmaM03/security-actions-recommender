@@ -20,7 +20,7 @@ Run:    python 04b_pick_negative_cutoffs.py
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import gzip, shutil
 import numpy as np
 import pandas as pd
@@ -54,8 +54,8 @@ def parse_dates(s):
             pass
     return out
 
-repos = pd.read_csv(P.REPOS, dtype={"cutoff_commit": str})
-shutil.copy(P.REPOS, P.REPOS_BACKUP)
+repos = pd.read_csv(paths.REPOS, dtype={"cutoff_commit": str})
+shutil.copy(paths.REPOS, paths.REPOS_BACKUP)
 is_pos = repos["n_security_actions"] > 0
 targets = np.sort(parse_dates(repos.loc[is_pos, "first_security_date"]).dropna().to_numpy())
 neg_repos = set(repos.loc[~is_pos, "repository"])
@@ -63,7 +63,7 @@ print(f"{is_pos.sum():,} adopters (adoption dates {pd.Timestamp(targets[0]).date
       f"{pd.Timestamp(targets[-1]).date()}), {len(neg_repos):,} non-adopters")
 
 print("Reading workflows.csv ...")
-wf = pd.read_csv(open_gz(P.WORKFLOWS_CSV), usecols=["repository", "commit_hash", "committed_date"], dtype=str)
+wf = pd.read_csv(open_gz(paths.WORKFLOWS_CSV), usecols=["repository", "commit_hash", "committed_date"], dtype=str)
 wf = wf[wf["repository"].isin(neg_repos)].copy()
 wf["committed_date"] = parse_dates(wf["committed_date"])
 wf = wf.dropna(subset=["committed_date"]).sort_values(["repository", "committed_date"])
@@ -87,7 +87,7 @@ repos["cutoff_type"] = np.where(is_pos, "adoption", "")
 neg = ~is_pos & repos["repository"].isin(picked)
 repos.loc[neg, "cutoff_commit"] = repos.loc[neg, "repository"].map(picked)
 repos.loc[neg, "cutoff_type"] = repos.loc[neg, "repository"].map(kind)
-repos.to_csv(P.REPOS, index=False)
+repos.to_csv(paths.REPOS, index=False)
 
 print(repos["cutoff_type"].replace("", "none").value_counts().to_string())
 print("Updated repos.csv (backup: repos.backup.csv)")

@@ -16,7 +16,7 @@ Input: label_sheet.xlsx (sheets named after the labellers), or one copy per pers
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse
 from pathlib import Path
 import numpy as np, pandas as pd
@@ -28,8 +28,8 @@ META = ["id", "round", "slug", "title", "repo", "description"]
 
 def read_sheet(name):
     """each labeller may work in their own copy: label_sheet_<name>.xlsx (else label_sheet.xlsx)"""
-    own = Path(P.label_sheet_for(name))
-    df = pd.read_excel(own if own.exists() else P.LABEL_SHEET, sheet_name=name)
+    own = Path(paths.label_sheet_for(name))
+    df = pd.read_excel(own if own.exists() else paths.LABEL_SHEET, sheet_name=name)
     labels = [c for c in df.columns if c not in META + ["readme_excerpt", "inputs", "notes"]]
     for c in labels:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0).clip(0, 1).astype(int)
@@ -65,7 +65,7 @@ def cmd_agree(a):
     print(t.to_string(index=False))
     print(f"\nmacro kappa over {len(valid)} categories with positives: {valid.mean():.3f}")
     print("guide: <0.40 poor, 0.40-0.60 moderate, 0.60-0.80 substantial, >0.80 almost perfect")
-    t.to_csv(P.agreement(a.round), index=False)
+    t.to_csv(paths.agreement(a.round), index=False)
 
     # adjudication workbook: one row per action with ANY disagreement
     dis = (A[labels].to_numpy() != B[labels].to_numpy()).any(1)
@@ -97,7 +97,7 @@ def cmd_agree(a):
     info.append(["Yellow cell = you disagreed. Decide together: type 1 (applies) or 0 (does not)."])
     info.append(["Green cells = you agreed; leave them. Save the file, then run:  python 14_label_agreement.py gold"])
     info.append([f"Who said what: compare sheets '{names[0]}' and '{names[1]}' in label_sheet.xlsx (same id)."])
-    out = P.adjudication(a.round)
+    out = paths.adjudication(a.round)
     if Path(out).exists() and not a.overwrite:
         out = out.replace(".xlsx", "_new.xlsx")
         print(f"\n{out.replace('_new', '')} already exists (keeping your edits); wrote {out}")
@@ -112,7 +112,7 @@ def cmd_gold(a):
     done = (A[labels].sum(axis=1) > 0) & (B[labels].sum(axis=1) > 0)
     A, B = A[done].set_index("id"), B[done].set_index("id")
     gold = A[labels].where(A[labels] == B[labels])               # NaN where they disagree
-    for f in [P.find(a.adjudication)] if a.adjudication else [P.adjudication("all"), P.adjudication("pilot")]:
+    for f in [paths.find(a.adjudication)] if a.adjudication else [paths.adjudication("all"), paths.adjudication("pilot")]:
         if f and Path(f).exists():
             adj = pd.read_excel(f, sheet_name="Final").set_index("id")
             for c in labels:
@@ -128,7 +128,7 @@ def cmd_gold(a):
     gold = gold[~open_rows].astype(int)
     out = A.loc[gold.index, ["slug", "title", "repo"]].join(gold).reset_index()
     out["labels"] = [";".join(c for c in labels if r[c]) for _, r in out.iterrows()]
-    out.to_csv(P.GOLD_LABELS, index=False)
+    out.to_csv(paths.GOLD_LABELS, index=False)
     print(f"\nWrote gold_labels.csv: {len(out)} actions")
     print(out[labels].sum().sort_values(ascending=False).to_string())
     multi = (out[labels].sum(axis=1) > 1).mean()

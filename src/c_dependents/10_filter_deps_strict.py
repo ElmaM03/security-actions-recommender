@@ -17,7 +17,7 @@ Run   : python 10_filter_deps_strict.py
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import json, re
 from pathlib import Path
 import pandas as pd
@@ -34,13 +34,13 @@ def cats(raw):
 
 # slug -> security categories (empty set = not a security action, e.g. create-github-app-token)
 slug_cats = {}
-for _, r in pd.read_csv(P.ACTIONS_DATASET_CSV).iterrows():
+for _, r in pd.read_csv(paths.ACTIONS_DATASET_CSV).iterrows():
     slug_cats[str(r["slug"])] = cats(r.get("categories")) - EXCLUDE
-if Path(P.EXTRA_ACTIONS).exists():
-    for meta in json.loads(Path(P.EXTRA_ACTIONS).read_text()).values():
+if Path(paths.EXTRA_ACTIONS).exists():
+    for meta in json.loads(Path(paths.EXTRA_ACTIONS).read_text()).values():
         slug_cats[meta.get("slug", "")] = cats(meta.get("categories")) - EXCLUDE
 
-rows = [json.loads(l) for l in open(P.DEPS_REPO_FEATURES) if l.strip()]
+rows = [json.loads(l) for l in open(paths.DEPS_REPO_FEATURES) if l.strip()]
 keep, dropped, unknown_slugs = [], [], set()
 for r in rows:
     existing = [s for s in str(r.get("x_existing_security_actions") or "").split(";") if s]
@@ -60,11 +60,11 @@ for r in rows:
         r["f_age_days_at_snapshot"] = 0
     keep.append(r)
 
-with open(P.DEPS_REPO_FEATURES_STRICT, "w") as f:
+with open(paths.DEPS_REPO_FEATURES_STRICT, "w") as f:
     for r in keep:
         f.write(json.dumps(r) + "\n")
 d = pd.DataFrame(dropped)
-d.to_csv(P.DEPS_STRICT_DROPPED, index=False)
+d.to_csv(paths.DEPS_STRICT_DROPPED, index=False)
 
 print(f"input repos      : {len(rows):,}")
 print(f"kept (strict)    : {len(keep):,}")

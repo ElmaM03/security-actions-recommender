@@ -40,14 +40,14 @@ Notes / limits (put these in threats to validity):
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse, csv, json, os, re, sys, time
 from pathlib import Path
 
 import requests
 
 API = "https://api.github.com"
-CACHE = Path(P.CS_CACHE)
+CACHE = Path(paths.CS_CACHE)
 MIN_INTERVAL = 6.5            # seconds between search calls (10/min limit)
 MAX_SIZE = 400_000            # bytes; code search ignores files > 384 KB
 PER_PAGE = 100
@@ -226,7 +226,7 @@ def cmd_search(args):
     if not targets:
         sys.exit("No actions selected (check --actions/--only/--repos).")
     print(f"{len(targets)} actions to search")
-    det = open(P.CS_DEPENDENTS, "w", newline="", encoding="utf-8")
+    det = open(paths.CS_DEPENDENTS, "w", newline="", encoding="utf-8")
     dw = csv.DictWriter(det, fieldnames=["action_slug", "action_repo", "dep_repo", "path",
                                          "in_workflow_dir", "verified_uses", "ref", "is_fork", "html_url"])
     dw.writeheader()
@@ -254,7 +254,7 @@ def cmd_search(args):
             print(f"[{i}/{len(targets)}] {repo}: reported={d['reported_total']} "
                   f"clean_repos={len(good)}  ({el/60:.0f} min elapsed)")
     det.close()
-    with open(P.CS_SUMMARY, "w", newline="", encoding="utf-8") as f:
+    with open(paths.CS_SUMMARY, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(summ[0].keys()))
         w.writeheader(); w.writerows(summ)
     n_found = sum(1 for x in summ if x["cs_unique_repos_clean"] > 0)
@@ -271,14 +271,14 @@ GQL_FIELDS = """stargazerCount forkCount isFork isArchived createdAt pushedAt
 def cmd_enrich(args):
     s = session()
     s.headers["Accept"] = "application/json"
-    rows = list(csv.DictReader(open(P.CS_DEPENDENTS, encoding="utf-8")))
+    rows = list(csv.DictReader(open(paths.CS_DEPENDENTS, encoding="utf-8")))
     # keep only real workflow usages
     rows = [r for r in rows if r["in_workflow_dir"] == "True" and r["verified_uses"] == "True"]
     pairs = {}
     for r in rows:
         pairs.setdefault((r["action_repo"], r["dep_repo"]), r)
     repos = sorted({dep for _, dep in pairs})
-    meta_f = Path(P.CS_REPO_META)
+    meta_f = Path(paths.CS_REPO_META)
     meta = {}
     if meta_f.exists():
         for line in meta_f.open():
@@ -314,7 +314,7 @@ def cmd_enrich(args):
             print(f"  {min(b + 40, len(todo))}/{len(todo)}  graphql remaining={rl.get('remaining')}")
     cols = ["action_slug", "action_repo", "dep_repo", "found", "is_fork", "is_archived", "stars",
             "forks", "created_at", "pushed_at", "commits", "language", "ref", "path"]
-    with open(P.CS_DEPENDENTS_ENRICHED, "w", newline="", encoding="utf-8") as f:
+    with open(paths.CS_DEPENDENTS_ENRICHED, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols); w.writeheader()
         for (act, dep), r in pairs.items():
             m = meta.get(dep.lower(), {})
@@ -332,7 +332,7 @@ def cmd_merge(args):
     import pandas as pd
     page = pd.read_csv(args.dependents)
     page["source"] = "dependents_page"
-    cs = pd.read_csv(P.CS_DEPENDENTS_ENRICHED)
+    cs = pd.read_csv(paths.CS_DEPENDENTS_ENRICHED)
     cs["source"] = "code_search"
     page["_k"] = page["action_repo"].str.lower() + "|" + page["dep_repo"].str.lower()
     cs["_k"] = cs["action_repo"].str.lower() + "|" + cs["dep_repo"].str.lower()
@@ -340,7 +340,7 @@ def cmd_merge(args):
     page.loc[page["_k"].isin(both), "source"] = "both"
     cs = cs[~cs["_k"].isin(both)]
     merged = pd.concat([page, cs], ignore_index=True, sort=False).drop(columns="_k")
-    merged.to_csv(P.DEPENDENTS_MERGED, index=False)
+    merged.to_csv(paths.DEPENDENTS_MERGED, index=False)
     print(merged["source"].value_counts().to_string())
     print(f"Wrote dependents_merged.csv ({len(merged):,} rows, "
           f"{merged['action_repo'].nunique():,} actions, {merged['dep_repo'].nunique():,} repos)")
@@ -362,5 +362,5 @@ if __name__ == "__main__":
     args = ap.parse_args()
     for k in ("actions", "extras", "dependents"):        # bare names are looked up in data/
         if getattr(args, k, None):
-            setattr(args, k, P.find(getattr(args, k)))
+            setattr(args, k, paths.find(getattr(args, k)))
     {"search": cmd_search, "enrich": cmd_enrich, "merge": cmd_merge}[args.cmd](args)

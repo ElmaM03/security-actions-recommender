@@ -29,9 +29,9 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
 try:
-    import paths as P  # noqa: E402
+    import paths  # noqa: E402
 except ImportError:    # inside the Modal container: only this file is shipped, paths are not needed there
-    P = None
+    paths = None
 import os
 import sys
 import time
@@ -40,7 +40,7 @@ from pathlib import Path
 SCRIPT = "15_setfit_categorizer.py"                       # name inside the container
 SCRIPT_LOCAL = _Path(__file__).resolve().parent / SCRIPT
 PATHS_LOCAL = _Path(__file__).resolve().parents[1] / "paths.py"
-INPUTS = [P.GOLD_LABELS, P.ACTIONS_DATASET_CSV, P.REPO_METADATA]   # oof_*.csv are added below
+INPUTS = [paths.GOLD_LABELS, paths.ACTIONS_DATASET_CSV, paths.REPO_METADATA]   # oof_*.csv are added below
 GPU_DEFAULT = "T4"
 TIMEOUT = 8 * 60 * 60          # seconds per job (Modal allows up to 24 h)
 
@@ -48,7 +48,7 @@ TIMEOUT = 8 * 60 * 60          # seconds per job (Modal allows up to 24 h)
 # ------------------------------------------------------------------ credentials (.env)
 def load_env(path=None):
     """Copy MODAL_* values from .env into the environment (never printed)."""
-    p = Path(path or P.ENV_FILE)
+    p = Path(path or paths.ENV_FILE)
     if not p.exists():
         return
     for line in p.read_text().splitlines():
@@ -169,9 +169,9 @@ def drop_opt(argv, name):
 
 
 def upload(run_id):
-    oofs = sorted(str(p) for p in Path(P.RESULTS_CATEGORIZER_DIR).glob("oof_*.csv"))
+    oofs = sorted(str(p) for p in Path(paths.RESULTS_CATEGORIZER_DIR).glob("oof_*.csv"))
     files = [str(SCRIPT_LOCAL), str(PATHS_LOCAL)] + [f for f in INPUTS if Path(f).exists()] + oofs
-    missing = [f for f in [str(SCRIPT_LOCAL), str(PATHS_LOCAL), P.GOLD_LABELS, P.ACTIONS_DATASET_CSV]
+    missing = [f for f in [str(SCRIPT_LOCAL), str(PATHS_LOCAL), paths.GOLD_LABELS, paths.ACTIONS_DATASET_CSV]
                if not Path(f).exists()]
     if missing:
         raise SystemExit(f"missing: {', '.join(missing)}")
@@ -193,10 +193,10 @@ def stack_csv(first: bytes, second: bytes) -> bytes:
 def local_dest(rel: str) -> Path:
     """Where a file the container wrote (flat name) belongs in the project."""
     if rel.startswith("setfit_categorizer/"):
-        return Path(P.MODELS_SETFIT_DIR) / rel
-    if rel == Path(P.ACTIONS_SETFIT).name:
-        return Path(P.ACTIONS_SETFIT)
-    return Path(P.categorizer_result(rel))              # oof_*, thresholds_*, categorizer_*, logs
+        return Path(paths.MODELS_SETFIT_DIR) / rel
+    if rel == Path(paths.ACTIONS_SETFIT).name:
+        return Path(paths.ACTIONS_SETFIT)
+    return Path(paths.categorizer_result(rel))              # oof_*, thresholds_*, categorizer_*, logs
 
 
 def save(outputs, run_id):
@@ -271,7 +271,7 @@ def main():
             outputs = run_cpu.remote(run_id, argv)
 
     n = save(outputs, run_id)
-    res_dir = Path(P.RESULTS_CATEGORIZER_DIR)
+    res_dir = Path(paths.RESULTS_CATEGORIZER_DIR)
     for f in [*res_dir.glob("oofpart_*.csv"), *res_dir.glob("trainlogpart*.csv")]:   # merged; tidy up
         f.unlink()
     print(f"[local] done in {(time.time() - t0) / 60:.1f} min; {n} output files saved "

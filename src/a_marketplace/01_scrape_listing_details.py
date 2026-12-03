@@ -19,12 +19,12 @@ Run:    python 01_scrape_listing_details.py
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import json, os, re, time
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
-IN = P.MARKETPLACE_SECURITY
-OUT = P.LISTING_DETAILS
+IN = paths.MARKETPLACE_SECURITY
+OUT = paths.LISTING_DETAILS
 DELAY = 2.5          # seconds between pages, be polite
 LIMIT = None            # quick test; set to None for the full run
 HEADLESS = True      # set False to watch the browser
@@ -36,7 +36,7 @@ if os.path.exists(OUT):
         done = {json.loads(line)["slug"] for line in f if line.strip()}
 todo = [l for l in listings if l["slug"] not in done][:LIMIT]
 print(f"{len(done)} already done, {len(todo)} to go")
-os.makedirs(P.DEBUG_DIR, exist_ok=True)
+os.makedirs(paths.DEBUG_DIR, exist_ok=True)
 
 EXTRACT_JS = r"""() => {
   const links = [...document.querySelectorAll('a[href]')];
@@ -98,9 +98,9 @@ with sync_playwright() as p, open(OUT, "a") as out:
                 print(f"  {l['slug']}: page load timeout (attempt {attempt + 1})")
             time.sleep(10 * (attempt + 1))
         if not info or not info["source_url"]:
-            page.screenshot(path=f"{P.DEBUG_DIR}/{l['slug']}.png", full_page=True)
-            open(f"{P.DEBUG_DIR}/{l['slug']}.html", "w").write(page.content())
-            print(f"  saved {P.DEBUG_DIR}/{l['slug']}.png and .html")
+            page.screenshot(path=f"{paths.DEBUG_DIR}/{l['slug']}.png", full_page=True)
+            open(f"{paths.DEBUG_DIR}/{l['slug']}.html", "w").write(page.content())
+            print(f"  saved {paths.DEBUG_DIR}/{l['slug']}.png and .html")
             info = info or {"source_url": None, "source_method": None, "tags": [],
                             "verified_creator": None, "not_certified_notice": None}
         owner, repo = repo_from_url(info["source_url"])

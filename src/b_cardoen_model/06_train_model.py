@@ -23,7 +23,7 @@ Run:    python -m pip install pandas scikit-learn joblib
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse
 import numpy as np, pandas as pd, joblib
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -33,8 +33,8 @@ from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
 p = argparse.ArgumentParser()
-p.add_argument("--features", default=P.REPO_FEATURES)
-p.add_argument("--labels", default=P.REPO_CATEGORY_MATRIX)
+p.add_argument("--features", default=paths.REPO_FEATURES)
+p.add_argument("--labels", default=paths.REPO_CATEGORY_MATRIX)
 p.add_argument("--min-pos", type=int, default=100,
                help="drop categories with fewer positive repos (too rare to learn; handle them with rules)")
 p.add_argument("--time-split", action="store_true")
@@ -144,8 +144,8 @@ print("\n=== Ranking quality (higher is better) ===")
 print(overall.round(3).to_string())
 print("\n=== Per category (AUC 0.5 = random; AP compare against train_prevalence) ===")
 print(per_cat.to_string(index=False))
-overall.round(4).to_csv(P.RESULTS_OVERALL)
-per_cat.to_csv(P.RESULTS_PER_CATEGORY, index=False)
+overall.round(4).to_csv(paths.RESULTS_OVERALL)
+per_cat.to_csv(paths.RESULTS_PER_CATEGORY, index=False)
 
 # ---------------- save the train-split model + the held-out test repos ----------------
 # (for fair backtests in 07_recommend.py --before-adoption: these repos were never seen in training)
@@ -153,10 +153,10 @@ joblib.dump({
     "feature_cols": fcols, "categories": cats, "prevalence": prev, "gbm": gbms,
     "scaler": scaler, "knn": knn, "knn_labels": Ytr,
     "knn_repos": df["repository"].iloc[tr_idx].tolist(), "knn_log_transform": True,
-}, P.MODEL_TRAIN_ONLY)
+}, paths.MODEL_TRAIN_ONLY)
 test_df = df.iloc[te_idx][["repository"] + cats].copy()
 test_df["adopted_categories"] = [";".join(c for c in cats if r[c]) for _, r in test_df.iterrows()]
-test_df[["repository", "adopted_categories"]].to_csv(P.TEST_REPOS, index=False)
+test_df[["repository", "adopted_categories"]].to_csv(paths.TEST_REPOS, index=False)
 
 # ---------------- refit on all data and save ----------------
 scaler_all = StandardScaler().fit(np.sign(X) * np.log1p(np.abs(X)))
@@ -170,6 +170,6 @@ bundle = {
     "knn_log_transform": True,
     "knn_labels": Y, "knn_repos": df["repository"].tolist(),
 }
-joblib.dump(bundle, P.MODEL)
+joblib.dump(bundle, paths.MODEL)
 print("\nSaved model.joblib (all data), model_train_only.joblib + test_repos.csv (for backtests),\n"
       "      results_overall.csv, results_per_category.csv")

@@ -1,13 +1,13 @@
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import json, os, time
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 BASE = "https://github.com/marketplace?type=actions&category=security"
-OUT = P.MARKETPLACE_SECURITY
-STUCK_PNG = f"{P.DEBUG_DIR}/stuck.png"
+OUT = paths.MARKETPLACE_SECURITY
+STUCK_PNG = f"{paths.DEBUG_DIR}/stuck.png"
 NEXT = 'a:text-is("Next"):visible, button:text-is("Next"):visible'
 DELAY_NEW = 4      # seconds between pages with new data
 DELAY_SKIP = 1.5   # seconds when fast-forwarding through already-saved pages

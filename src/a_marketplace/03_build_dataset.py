@@ -15,7 +15,7 @@ Hand-check a sample (~100-150 actions) and report the accuracy, or relabel with 
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import csv, json, re
 from datetime import datetime, timezone
 import yaml
@@ -109,14 +109,14 @@ def days_since(iso):
 def load_jsonl(path):
     return {r["slug"]: r for r in (json.loads(l) for l in open(path) if l.strip())}
 
-listing = {r["slug"]: r for r in json.load(open(P.MARKETPLACE_SECURITY))}
-details = load_jsonl(P.LISTING_DETAILS)
-meta = load_jsonl(P.REPO_METADATA)
+listing = {r["slug"]: r for r in json.load(open(paths.MARKETPLACE_SECURITY))}
+details = load_jsonl(paths.LISTING_DETAILS)
+meta = load_jsonl(paths.REPO_METADATA)
 
 import os
 OVERRIDES = {}
-if os.path.exists(P.CATEGORY_OVERRIDES):
-    OVERRIDES = {k: v for k, v in json.load(open(P.CATEGORY_OVERRIDES)).items() if not k.startswith("_")}
+if os.path.exists(paths.CATEGORY_OVERRIDES):
+    OVERRIDES = {k: v for k, v in json.load(open(paths.CATEGORY_OVERRIDES)).items() if not k.startswith("_")}
     print(f"Applying {len(OVERRIDES)} manual category overrides from category_overrides.json")
 
 full_rows, flat_rows = [], []
@@ -200,11 +200,11 @@ for slug, base in listing.items():
                           else json.dumps(v) if isinstance(v, dict) else v)
                       for k, v in row.items() if k != "usage_example"})
 
-with open(P.ACTIONS_DATASET_JSONL, "w") as f:
+with open(paths.ACTIONS_DATASET_JSONL, "w") as f:
     for r in full_rows:
         f.write(json.dumps(r) + "\n")
 if flat_rows:
-    with open(P.ACTIONS_DATASET_CSV, "w", newline="") as f:
+    with open(paths.ACTIONS_DATASET_CSV, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(flat_rows[0].keys()))
         w.writeheader()
         w.writerows(flat_rows)

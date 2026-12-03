@@ -17,7 +17,7 @@ Output: label_sheet.xlsx, label_sample.csv (the sample + hidden keyword labels)
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse, json, re
 from pathlib import Path
 import numpy as np, pandas as pd
@@ -69,7 +69,7 @@ def clean_readme(t, n=1500):
 
 
 def load_readmes():
-    p = Path(P.REPO_METADATA)
+    p = Path(paths.REPO_METADATA)
     if not p.exists():
         print("note: repo_metadata.jsonl not found - sheet will show descriptions only")
         return {}
@@ -165,7 +165,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
 
-    d = pd.read_csv(P.ACTIONS_DATASET_CSV)
+    d = pd.read_csv(paths.ACTIONS_DATASET_CSV)
     d = d[d["repo"].notna()].drop_duplicates("slug")
     s = stratified_sample(d, a.n, a.seed)
     readmes = load_readmes()
@@ -192,11 +192,11 @@ def main():
             c.alignment = Alignment(wrap_text=True, vertical="top")
     for name in [x.strip() for x in a.labellers.split(",") if x.strip()]:
         write_sheet(wb.create_sheet(name), s, readmes, a.pilot)
-    wb.save(P.LABEL_SHEET)
+    wb.save(paths.LABEL_SHEET)
 
     keep = ["slug", "title", "repo", "categories", "stars", "verified_creator"]
     s[keep].assign(round=["pilot" if i < a.pilot else "main" for i in range(len(s))]) \
-        .rename(columns={"categories": "keyword_categories"}).to_csv(P.LABEL_SAMPLE, index=False)
+        .rename(columns={"categories": "keyword_categories"}).to_csv(paths.LABEL_SAMPLE, index=False)
     kw = s["kw"].explode().value_counts()
     print(f"\nSample: {len(s)} actions ({a.pilot} pilot). Keyword categories in sample:")
     print(kw.to_string())

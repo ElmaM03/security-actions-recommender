@@ -15,14 +15,14 @@ Run:    python -m pip install requests
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import json, os, time, requests
 
 TOKEN = os.environ.get("GITHUB_TOKEN")
 if not TOKEN:
     raise SystemExit("Set GITHUB_TOKEN first (see the comment at the top of this file).")
 
-IN, OUT = P.LISTING_DETAILS, P.REPO_METADATA
+IN, OUT = paths.LISTING_DETAILS, paths.REPO_METADATA
 BATCH = 10
 README_MAX = 20000   # characters kept per README
 

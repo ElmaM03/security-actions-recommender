@@ -10,7 +10,7 @@ Several repos at once:  python 06b_train_without.py python-attrs/attrs reconurge
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse
 import numpy as np, pandas as pd, joblib
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -19,12 +19,12 @@ from sklearn.preprocessing import StandardScaler
 
 p = argparse.ArgumentParser()
 p.add_argument("repos", nargs="+", help="repos to leave out of training (owner/name)")
-p.add_argument("--features", default=P.REPO_FEATURES)
-p.add_argument("--labels", default=P.REPO_CATEGORY_MATRIX)
+p.add_argument("--features", default=paths.REPO_FEATURES)
+p.add_argument("--labels", default=paths.REPO_CATEGORY_MATRIX)
 p.add_argument("--min-pos", type=int, default=100)
 p.add_argument("--exclude", default="credential_auth")
 p.add_argument("--k-neighbors", type=int, default=50)
-p.add_argument("--out", default=P.MODEL_WITHOUT)
+p.add_argument("--out", default=paths.MODEL_WITHOUT)
 args = p.parse_args()
 
 feat = pd.read_json(args.features, lines=True)

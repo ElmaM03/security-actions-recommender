@@ -8,7 +8,7 @@ Model features start with "f_". Columns starting with "x_" are kept for referenc
 import json, math, os, re, time
 from datetime import datetime, timezone
 import requests
-import paths as P
+import paths
 
 SNAP = """
 fragment SNAP on Commit {
@@ -171,7 +171,7 @@ def fetch(batch, token, catalog=None):
         out.append(row)
     return out, (data.get("rateLimit") or {})
 
-def load_catalog(path=P.LISTING_DETAILS, extra=P.EXTRA_ACTIONS):
+def load_catalog(path=paths.LISTING_DETAILS, extra=paths.EXTRA_ACTIONS):
     cat = {}
     if os.path.exists(path):
         for line in open(path):

@@ -36,7 +36,7 @@ Outputs: need_scores.csv            repository, need_<c>, level_<c>
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(1, str(_Path(__file__).resolve().parents[1]))   # src/ (paths.py, repo_features.py)
-import paths as P  # noqa: E402
+import paths  # noqa: E402
 import argparse, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 import numpy as np, pandas as pd
@@ -58,7 +58,7 @@ ECOS = ["javascript", "python", "java", "go", "ruby", "php", "rust", "dotnet"]
 # ====================================================================== helpers
 def load_features():
     parts = []
-    for f, src in [(P.REPO_FEATURES, "cardoen"), (P.DEPS_REPO_FEATURES_STRICT, "deps")]:
+    for f, src in [(paths.REPO_FEATURES, "cardoen"), (paths.DEPS_REPO_FEATURES_STRICT, "deps")]:
         if Path(f).exists():
             d = pd.read_json(f, lines=True)
             if "error" in d:
@@ -77,11 +77,11 @@ def slug_categories():
         parts = raw if isinstance(raw, (list, tuple)) else re.split(r"[;|,]", str(raw).strip("[]"))
         return {p.strip().strip("'\" ").lower() for p in parts} - {""}
     m = {}
-    if Path(P.ACTIONS_DATASET_CSV).exists():
-        for _, r in pd.read_csv(P.ACTIONS_DATASET_CSV).iterrows():
+    if Path(paths.ACTIONS_DATASET_CSV).exists():
+        for _, r in pd.read_csv(paths.ACTIONS_DATASET_CSV).iterrows():
             m[str(r["slug"])] = cats(r.get("categories")) - EXCLUDE
-    if Path(P.EXTRA_ACTIONS).exists():
-        for meta in json.loads(Path(P.EXTRA_ACTIONS).read_text()).values():
+    if Path(paths.EXTRA_ACTIONS).exists():
+        for meta in json.loads(Path(paths.EXTRA_ACTIONS).read_text()).values():
             c = {("provenance_signing" if x == "provenance" else x) for x in cats(meta.get("categories"))}
             m[meta.get("slug", "")] = c - EXCLUDE
     return m
@@ -214,12 +214,12 @@ def cmd_rules(args):
     df = load_features()
     slug_cats = slug_categories()
     scan = {}
-    if Path(P.SCANNER_EVIDENCE).exists():
-        for l in open(P.SCANNER_EVIDENCE):
+    if Path(paths.SCANNER_EVIDENCE).exists():
+        for l in open(paths.SCANNER_EVIDENCE):
             x = json.loads(l)
             if not x.get("error"):
                 scan[x["repository"]] = x
-    rows, ev_out = [], open(P.NEED_EVIDENCE, "w")
+    rows, ev_out = [], open(paths.NEED_EVIDENCE, "w")
     for _, r in df.iterrows():
         F = facts_for(r)
         cov = covered_categories(r, slug_cats)
@@ -251,7 +251,7 @@ def cmd_rules(args):
         rows.append(row)
     ev_out.close()
     out = pd.DataFrame(rows)
-    out.to_csv(P.NEED_SCORES, index=False)
+    out.to_csv(paths.NEED_SCORES, index=False)
     lv = pd.DataFrame({c: out[f"level_{c}"].value_counts().reindex([0, 1, 2, 3]).fillna(0).astype(int)
                        for c in CATS}).T
     lv.columns = ["L0 n/a", "L1 covered", "L2 gap", "L3 confirmed"]
@@ -296,7 +296,7 @@ def checkout_workflows(repo, sha, dest):
 
 def cmd_rezizmor(args):
     """re-run zizmor for already-scanned repos that lack the high_serious field"""
-    rows = [json.loads(l) for l in open(P.SCANNER_EVIDENCE) if l.strip()]
+    rows = [json.loads(l) for l in open(paths.SCANNER_EVIDENCE) if l.strip()]
     todo = [i for i, r in enumerate(rows) if not r.get("error")
             and "high_serious" not in (r.get("zizmor") or {})]
     print(f"{len(todo)} repos need a zizmor re-run")
@@ -311,7 +311,7 @@ def cmd_rezizmor(args):
         z = r["zizmor"]
         print(f"[{n}/{len(todo)}] {r['repository']}: serious={z.get('high_serious', z.get('error'))}")
         if n % 25 == 0 or n == len(todo):
-            with open(P.SCANNER_EVIDENCE, "w") as f:
+            with open(paths.SCANNER_EVIDENCE, "w") as f:
                 for x in rows:
                     f.write(json.dumps(x) + "\n")
     print("Updated scanner_evidence.jsonl  -> now run:  python 12_need_scores.py rules")
@@ -420,8 +420,8 @@ def cmd_scan(args):
     df = df.merge(labels, on="repository", how="left")
     df["any_adopt"] = df[[c for c in CATS if c in df]].fillna(0).sum(1) > 0
     done = set()
-    if Path(P.SCANNER_EVIDENCE).exists():
-        done = {json.loads(l)["repository"] for l in open(P.SCANNER_EVIDENCE)}
+    if Path(paths.SCANNER_EVIDENCE).exists():
+        done = {json.loads(l)["repository"] for l in open(paths.SCANNER_EVIDENCE)}
     # stratified sample: half adopters / half non-adopters, across both sources
     rng = np.random.default_rng(args.seed)
     pools = [df[df.any_adopt & (df.source == s)] for s in ("cardoen", "deps")] + \
@@ -433,7 +433,7 @@ def cmd_scan(args):
     sample = pd.concat(take)
     todo = sample[~sample.repository.isin(done)]
     print(f"sample {len(sample)} repos ({len(done)} already scanned), {len(todo)} to go")
-    with open(P.SCANNER_EVIDENCE, "a") as out:
+    with open(paths.SCANNER_EVIDENCE, "a") as out:
         for i, r in enumerate(todo.itertuples(), 1):
             t0 = time.time()
             rec = {"repository": r.repository, "snapshot_commit": r.snapshot_commit,
@@ -467,10 +467,10 @@ def cmd_scan(args):
 # ====================================================================== report
 def adoption_labels():
     parts = []
-    if Path(P.REPO_CATEGORY_MATRIX).exists():
-        parts.append(pd.read_csv(P.REPO_CATEGORY_MATRIX))
-    if Path(P.DEPS_USAGE_EVENTS).exists():
-        ev = pd.read_csv(P.DEPS_USAGE_EVENTS)
+    if Path(paths.REPO_CATEGORY_MATRIX).exists():
+        parts.append(pd.read_csv(paths.REPO_CATEGORY_MATRIX))
+    if Path(paths.DEPS_USAGE_EVENTS).exists():
+        ev = pd.read_csv(paths.DEPS_USAGE_EVENTS)
         lab = {}
         for repo, cs in zip(ev["repository"], ev["categories"].fillna("")):
             for c in str(cs).split(";"):
@@ -483,7 +483,7 @@ def adoption_labels():
 
 
 def cmd_report(args):
-    ns = pd.read_csv(P.NEED_SCORES)
+    ns = pd.read_csv(paths.NEED_SCORES)
     lab = adoption_labels()
     d = ns.merge(lab, on="repository", how="inner", suffixes=("", "_y"))
     rows = []
@@ -511,7 +511,7 @@ def cmd_report(args):
             pass
         rows.append(row)
     rep = pd.DataFrame(rows)
-    rep.to_csv(P.NEED_VALIDATION, index=False)
+    rep.to_csv(paths.NEED_VALIDATION, index=False)
     pd.set_option("display.width", 220)
     print("adopters_with_level>=1 = how often the rules say 'applies' for repos that DID adopt (recall)")
     print("adopt_rate_L* = share of repos at that need level that adopted (should rise with level)\n")

@@ -44,6 +44,7 @@ MODELS_SETFIT_DIR = _dir(ROOT / "models" / "setfit")
 RESULTS_CARDOEN_DIR = _dir(ROOT / "results" / "cardoen_model")
 RESULTS_COMBINED_DIR = _dir(ROOT / "results" / "combined_model" / "latest")
 RESULTS_CATEGORIZER_DIR = _dir(ROOT / "results" / "categorizer")
+RESULTS_RQ3_DIR = _dir(ROOT / "results" / "rq3_associations")
 
 DEBUG_DIR = _dir(ROOT / "archive" / "debug")  # scraper screenshots of pages that failed
 BACKUPS_DIR = _dir(ROOT / "archive" / "backups")
@@ -142,6 +143,11 @@ TEST_REPOS_COMBINED = _f(RESULTS_COMBINED_DIR, "test_repos_combined.csv")
 def categorizer_result(name: str) -> str:
     """Any output of 15_setfit_categorizer.py (oof_*, thresholds_*, categorizer_*, ...)."""
     return _f(RESULTS_CATEGORIZER_DIR, name)
+
+
+def rq3_result(name: str) -> str:
+    """Any output of 16_adoption_regression.py."""
+    return _f(RESULTS_RQ3_DIR, name)
 
 
 # ------------------------------------------------------------------ helpers

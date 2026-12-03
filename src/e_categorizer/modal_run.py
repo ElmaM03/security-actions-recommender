@@ -40,7 +40,13 @@ from pathlib import Path
 SCRIPT = "15_setfit_categorizer.py"                       # name inside the container
 SCRIPT_LOCAL = _Path(__file__).resolve().parent / SCRIPT
 PATHS_LOCAL = _Path(__file__).resolve().parents[1] / "paths.py"
-INPUTS = [paths.GOLD_LABELS, paths.ACTIONS_DATASET_CSV, paths.REPO_METADATA]   # oof_*.csv are added below
+
+
+def inputs():
+    """Input files to upload (local side only: inside the container `paths` is None)."""
+    return [paths.GOLD_LABELS, paths.ACTIONS_DATASET_CSV, paths.REPO_METADATA]   # oof_*.csv added in upload()
+
+
 GPU_DEFAULT = "T4"
 TIMEOUT = 8 * 60 * 60          # seconds per job (Modal allows up to 24 h)
 
@@ -170,7 +176,7 @@ def drop_opt(argv, name):
 
 def upload(run_id):
     oofs = sorted(str(p) for p in Path(paths.RESULTS_CATEGORIZER_DIR).glob("oof_*.csv"))
-    files = [str(SCRIPT_LOCAL), str(PATHS_LOCAL)] + [f for f in INPUTS if Path(f).exists()] + oofs
+    files = [str(SCRIPT_LOCAL), str(PATHS_LOCAL)] + [f for f in inputs() if Path(f).exists()] + oofs
     missing = [f for f in [str(SCRIPT_LOCAL), str(PATHS_LOCAL), paths.GOLD_LABELS, paths.ACTIONS_DATASET_CSV]
                if not Path(f).exists()]
     if missing:

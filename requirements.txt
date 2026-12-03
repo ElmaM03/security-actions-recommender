@@ -82,3 +82,6 @@ urllib3==2.6.3
 watchfiles==1.1.1
 xxhash==4.1.0
 yarl==1.22.0
+matplotlib==3.9.4
+patsy==1.0.3
+statsmodels==0.14.6

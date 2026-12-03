@@ -11,6 +11,7 @@ src/                 code (every data path lives in src/paths.py)
   c_dependents/      08-10  code-search dependents dataset
   d_combined_model/  11-12  need scores and combined model
   e_categorizer/     13-15  hand labelling and SetFit categorizer (+ modal_run.py for GPUs)
+  f_associations/    16     RQ3 regression: repo characteristics vs adoption per category
 data/
   raw/               scraped or downloaded inputs; never edit by hand
   cache/             API caches (cs_cache/, deps_*_cache, scanner_evidence); safe to delete
@@ -22,6 +23,7 @@ results/
   cardoen_model/     step 06 output (results_overall*.csv, test_repos.csv)
   combined_model/    latest/ = most recent step 11 run; runs/<name>/ = saved experiment runs
   categorizer/       step 15 output (oof_*, thresholds_*, categorizer_*)
+  rq3_associations/  step 16 output (odds_ratios.csv, model_summary.csv, odds_ratio_heatmap.png)
 docs/examples/       example recommender outputs
 archive/             backups, exact duplicates and scraper debug pages; not used by any script
 ```
@@ -62,6 +64,7 @@ copy that folder to `results/combined_model/runs/<name>/`.
 | 13 | `e_categorizer/13_make_label_sheet.py` | actions dataset | `labels/sheets/label_sheet.xlsx` |
 | 14 | `e_categorizer/14_label_agreement.py agree/gold` | `labels/sheets/label_sheet_*.xlsx` | `labels/agreement_*.csv`, `adjudication_*.xlsx`, `gold_labels.csv` |
 | 15 | `e_categorizer/15_setfit_categorizer.py evaluate/tune/predict/relabel` | `labels/gold_labels.csv` | `results/categorizer/`, `interim/actions_setfit.csv`, `*_setfit.csv` |
+| 16 | `f_associations/16_adoption_regression.py` | repo features, `interim/repo_category_matrix_setfit.csv` | `results/rq3_associations/` |
 
 Step 12 (`rules`) must run before step 11 when you use `--pu-level`.
 

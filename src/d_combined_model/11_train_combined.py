@@ -66,6 +66,9 @@ p.add_argument("--exclude", default="credential_auth")
 p.add_argument("--no-lambdamart", action="store_true")
 p.add_argument("--no-calibration", action="store_true")
 p.add_argument("--seed", type=int, default=42)
+p.add_argument("--drop-features", default="",
+               help="comma-separated f_ features to leave out, e.g. f_log_stars,f_log_forks,f_log_contributors "
+                    "(popularity features that also reveal the data source: dependents repos are much smaller)")
 p.add_argument("--cardoen-labels", default=paths.REPO_CATEGORY_MATRIX,
                help="Cardoen repo x category labels (use repo_category_matrix_setfit.csv after step 15)")
 p.add_argument("--deps-events", default=paths.DEPS_USAGE_EVENTS,
@@ -122,7 +125,10 @@ if "f_age_days_at_snapshot" in df:
 if "f_is_fork" in df:
     df = df[df["f_is_fork"].fillna(0) != 1].reset_index(drop=True)
 
-fcols = sorted(c for c in df.columns if c.startswith("f_"))
+dropped_f = {c.strip() for c in args.drop_features.split(",") if c.strip()}
+fcols = sorted(c for c in df.columns if c.startswith("f_") and c not in dropped_f)
+if dropped_f:
+    print(f"left out features: {sorted(dropped_f)}")
 df[label_cols] = df[label_cols].fillna(0).astype(int)
 cats = [c for c in label_cols if c not in excluded and df[c].sum() >= args.min_pos]
 rare = [c for c in label_cols if c not in excluded and c not in cats]

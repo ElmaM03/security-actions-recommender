@@ -5,6 +5,8 @@ Step 7: recommend security actions for any public repo.
   2. the model scores every security category (calibrated probabilities when the model has them)
   3. skip categories the repo already covers
   4. inside each top category, pick the most trustworthy action from the catalogue
+  5. explain each recommended category with SHAP: the features of THIS repo that pushed its score up
+     (--explain also shows the features pushing it down)
 
 Default model: the COMBINED model from step 11 (Cardoen + dependents data, trained on the
 TF-IDF + keywords hybrid labels), models/combined/model_combined.joblib. Falls back to the
@@ -20,6 +22,7 @@ Input:  model_combined.joblib (step 11), actions_dataset.jsonl (step 3), actions
 Run:    python 07_recommend.py owner/repo
         python 07_recommend.py owner/repo --model knn --k 3
         python 07_recommend.py owner/repo --before-adoption          (backtest on a past adoption)
+        python 07_recommend.py owner/repo --explain                  (full SHAP breakdown)
         python 07_recommend.py owner/repo --bundle model.joblib --catalog-labels keyword   (old Cardoen demo)
 """
 import sys as _sys
@@ -46,6 +49,8 @@ p.add_argument("--catalog-labels", choices=["hybrid", "keyword"], default="hybri
                help="which categories to use for the action catalogue (default: TF-IDF + keywords hybrid)")
 p.add_argument("--raw-scores", action="store_true",
                help="show raw GBM probabilities instead of the calibrated ones")
+p.add_argument("--explain", action="store_true",
+               help="show the SHAP breakdown per recommended category (features pushing up and down)")
 args = p.parse_args()
 
 rec = Recommender(args.bundle, args.catalog_labels, args.before_adoption)
@@ -86,8 +91,17 @@ adopted = rec.adopted_later(args.repo) if args.before_adoption and os.path.exist
 for rank, r in enumerate(out["shown"], 1):
     c = r["category"]
     mark = ("   <-- HIT: adopted later" if c in adopted else "   (not adopted)") if args.before_adoption else ""
-    print(f"\n{rank}. {nice(c)}   score {r['score']:.2f}"
-          + (f"   (why: {'; '.join(r['why'])})" if r["why"] else "") + mark)
+    print(f"\n{rank}. {nice(c)}   score {r['score']:.2f}" + mark)
+    if r["why_source"] == "shap":
+        ups = [s for s in r["shap"] if s["contribution"] > 0][:3]
+        if ups:
+            print("   why (SHAP): " + "; ".join(f"{s['text']} ({s['contribution']:+.2f})" for s in ups))
+        if args.explain:
+            downs = [s for s in r["shap"] if s["contribution"] < 0][:3]
+            if downs:
+                print("   against:    " + "; ".join(f"{s['text']} ({s['contribution']:+.2f})" for s in downs))
+    elif r["why"]:
+        print(f"   why: {'; '.join(r['why'])}")
     if r["tip"]:
         print(f"   tip: {r['tip']}")
     if not r["actions"]:
@@ -112,3 +126,6 @@ if args.before_adoption:
         print(f"Hits: {hits}/{len(adopted)} adopted categories were in the top {len(out['shown'])} recommendations")
 if out["hidden"]:
     print(f"\nLow confidence (score < {args.min_score}), not shown: {', '.join(nice(c) for c in out['hidden'])}")
+if any(r["why_source"] == "shap" for r in out["shown"]):
+    print("\nSHAP numbers are contributions in log-odds of the boosted trees behind the score: "
+          "positive pushes the score up.")

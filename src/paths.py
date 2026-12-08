@@ -45,6 +45,7 @@ RESULTS_CARDOEN_DIR = _dir(ROOT / "results" / "cardoen_model")
 RESULTS_COMBINED_DIR = _dir(ROOT / "results" / "combined_model" / "latest")
 RESULTS_CATEGORIZER_DIR = _dir(ROOT / "results" / "categorizer")
 RESULTS_RQ3_DIR = _dir(ROOT / "results" / "rq3_associations")
+RESULTS_SHAP_DIR = _dir(ROOT / "results" / "shap")
 
 DEBUG_DIR = _dir(ROOT / "archive" / "debug")  # scraper screenshots of pages that failed
 BACKUPS_DIR = _dir(ROOT / "archive" / "backups")
@@ -97,6 +98,11 @@ NEED_SCORES = _f(INTERIM_DIR, "need_scores.csv")
 NEED_EVIDENCE = _f(INTERIM_DIR, "need_evidence.jsonl")
 NEED_VALIDATION = _f(INTERIM_DIR, "need_validation.csv")
 
+# ------------------------------------------------------------------ code snapshots (step 17+)
+SNAPSHOTS_DIR = _dir(DATA / "snapshots")      # checked-out trees, only kept with --keep (large)
+SNAPSHOTS_CSV = _f(INTERIM_DIR, "snapshots.csv")              # one row per fetch attempt (status, counts)
+SNAPSHOT_FILES = _f(INTERIM_DIR, "snapshot_files.jsonl")      # one line per fetched repo: its file list
+
 # ------------------------------------------------------------------ backups (written by scripts)
 LISTING_DETAILS_BACKUP = _f(BACKUPS_DIR, "listing_details.backup.jsonl")
 REPOS_BACKUP = _f(BACKUPS_DIR, "repos.backup.csv")
@@ -148,6 +154,11 @@ def categorizer_result(name: str) -> str:
 def rq3_result(name: str) -> str:
     """Any output of 16_adoption_regression.py."""
     return _f(RESULTS_RQ3_DIR, name)
+
+
+def shap_result(name: str) -> str:
+    """Any output of d_combined_model/11b_shap_importance.py."""
+    return _f(RESULTS_SHAP_DIR, name)
 
 
 # ------------------------------------------------------------------ helpers

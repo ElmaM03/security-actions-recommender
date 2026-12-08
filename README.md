@@ -6,6 +6,7 @@
 src/                 code (every data path lives in src/paths.py)
   paths.py           single source of truth for file locations
   recommender.py     recommendation logic shared by step 07 and the web app
+  explain.py         SHAP explanations of the GBM model (shared by the recommender and step 11b)
   repo_features.py   shared GitHub snapshot -> feature code (used by 05, 07)
   a_marketplace/     00-03  scrape the Marketplace security category, build the action catalogue
   b_cardoen_model/   04-07  usage table from the workflow dataset, first model, recommender
@@ -25,6 +26,7 @@ results/
   combined_model/    latest/ = most recent step 11 run; runs/<name>/ = saved experiment runs
   categorizer/       step 15 output (oof_*, thresholds_*, categorizer_*)
   rq3_associations/  step 16 output (odds_ratios.csv, model_summary.csv, odds_ratio_heatmap.png)
+  shap/              step 11b output (shap_importance.csv, shap_heatmap.png, shap_beeswarm_*.png, shap_vs_rq3.csv)
 app/app.py           Streamlit web demo (Recommend + Backtest tabs)
 docs/examples/       saved repo snapshots for offline demos (*_features.json)
 archive/             backups, exact duplicates and scraper debug pages; not used by any script
@@ -63,6 +65,7 @@ copy that folder to `results/combined_model/runs/<name>/`.
 | 10 | `c_dependents/10_filter_deps_strict.py` | `interim/deps_repo_features.jsonl` | `interim/deps_repo_features_strict.jsonl` |
 | 12 | `d_combined_model/12_need_scores.py` | repo features, `cache/scanner_evidence.jsonl` | `interim/need_scores.csv`, `need_evidence.jsonl` |
 | 11 | `d_combined_model/11_train_combined.py` | features, labels, need scores | `models/combined/`, `results/combined_model/latest/` |
+| 11b | `d_combined_model/11b_shap_importance.py` | `models/combined/model_combined_train_only.joblib`, test repos | `results/shap/` |
 | 13 | `e_categorizer/13_make_label_sheet.py` | actions dataset | `labels/sheets/label_sheet.xlsx` |
 | 14 | `e_categorizer/14_label_agreement.py agree/gold` | `labels/sheets/label_sheet_*.xlsx` | `labels/agreement_*.csv`, `adjudication_*.xlsx`, `gold_labels.csv` |
 | 15 | `e_categorizer/15_setfit_categorizer.py evaluate/tune/predict/relabel` | `labels/gold_labels.csv` | `results/categorizer/`, `interim/actions_setfit.csv`, `*_setfit.csv` |
@@ -76,8 +79,13 @@ Step 07 uses the combined model from step 11 (trained on the TF-IDF + keywords h
 picks actions using the same hybrid catalogue labels. Hand-curated actions in
 `data/config/extra_actions.json` keep their curated categories.
 
+Each recommended category is explained with SHAP (`src/explain.py`): the features of that repo that pushed
+its score up. `--explain` also lists the features pushing it down. Without `shap` installed, the reasons fall
+back to fixed rules. For overall feature importance per category, run step 11b.
+
 ```bash
 python src/b_cardoen_model/07_recommend.py python-attrs/attrs --features-json docs/examples/demo_attrs_features.json   # offline
+python src/b_cardoen_model/07_recommend.py python-attrs/attrs --features-json docs/examples/demo_attrs_features.json --explain
 GITHUB_TOKEN=... python src/b_cardoen_model/07_recommend.py owner/repo                                                # live
 GITHUB_TOKEN=... python src/b_cardoen_model/07_recommend.py owner/repo --before-adoption                              # backtest
 ```

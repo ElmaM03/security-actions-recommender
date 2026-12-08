@@ -9,7 +9,8 @@ Tabs
              security action, next to what it actually adopted later
 
 Uses the same code as the terminal demo (src/recommender.py), so the answers are identical to
-`python src/b_cardoen_model/07_recommend.py ...`. The GitHub token stays in this browser session's
+`python src/b_cardoen_model/07_recommend.py ...`. Each recommendation has a SHAP explanation (src/explain.py):
+the reasons line and a "What drove this score" chart. The GitHub token stays in this browser session's
 memory and is never written to disk.
 """
 import glob
@@ -118,6 +119,20 @@ def notes(a):
     return ", ".join(n)
 
 
+def shap_chart(contrib, n=8):
+    """Horizontal bars of the n largest SHAP contributions for one category; dark pushes the score up."""
+    df = pd.DataFrame([{"feature": s["text"], "contribution": s["contribution"], "up": s["contribution"] > 0}
+                       for s in contrib[:n]])
+    bars = alt.Chart(df).mark_bar().encode(
+        x=alt.X("contribution:Q", title="SHAP contribution (log-odds; right pushes the score up)"),
+        y=alt.Y("feature:N", sort=None, title=None, axis=alt.Axis(labelLimit=260)),
+        color=alt.condition("datum.up", alt.value(DARK), alt.value(LIGHT)),
+        tooltip=["feature", alt.Tooltip("contribution:Q", format="+.2f")])
+    rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#777777").encode(x="x:Q")
+    st.altair_chart((bars + rule).properties(height=24 * len(df) + 40).configure_view(stroke=None),
+                    use_container_width=True)
+
+
 def recommendation_list(shown, adopted=None):
     """One plain section per recommended category: reason, then a small table of actions."""
     for i, r in enumerate(shown, 1):
@@ -126,7 +141,14 @@ def recommendation_list(shown, adopted=None):
             line += " - adopted later" if r["category"] in adopted else " - not adopted"
         st.markdown(line)
         if r["why"]:
-            st.markdown("Reason: " + "; ".join(r["why"]) + ".")
+            prefix = "Why (model explanation): " if r.get("why_source") == "shap" else "Reason: "
+            st.markdown(prefix + "; ".join(r["why"]) + ".")
+        if r.get("shap"):
+            with st.expander("What drove this score (SHAP)"):
+                shap_chart(r["shap"])
+                st.caption("Each bar is one feature of this repository. Dark bars push the score up, light bars "
+                           "push it down. Values are SHAP contributions in log-odds of the boosted trees behind "
+                           "the calibrated score.")
         if r["actions"]:
             rows = ["| | Action | Repository | Notes |", "|---|---|---|---|"]
             for a in r["actions"]:
@@ -142,8 +164,8 @@ def recommendation_list(shown, adopted=None):
 rec = recommender()
 st.title("Security action recommender")
 st.write("Suggests GitHub Actions security tools for a repository, based on what similar projects adopted. "
-         f"Model: {rec.kind} gradient boosting with calibrated scores. Action categories come from the "
-         "TF-IDF + keywords categorizer.")
+         f"Model: {rec.kind} gradient boosting with calibrated scores, explained per repository with SHAP. "
+         "Action categories come from the TF-IDF + keywords categorizer.")
 
 tab_rec, tab_bt = st.tabs(["Recommend", "Backtest"])
 

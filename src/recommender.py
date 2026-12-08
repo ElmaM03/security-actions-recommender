@@ -4,6 +4,10 @@ web app (app/app.py), so both always give the same answers.
     rec = Recommender()                       # combined hybrid model + hybrid catalogue labels
     f = rec.fetch_features("owner/repo", token)
     out = rec.recommend(f)                    # scores, covered categories, top categories + actions
+
+Reasons ("why") come from SHAP (src/explain.py): the features that pushed each recommended category's
+score up the most for THIS repo. Without shap installed, or for the kNN model, they fall back to the
+hand-written EVIDENCE rules below.
 """
 import json
 import math
@@ -13,6 +17,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+import explain
 import paths
 from repo_features import fetch, load_catalog
 
@@ -23,7 +28,7 @@ TIPS = {
     "dependency_scanning": "Also turn on Dependabot alerts (Settings > Code security) to be notified about vulnerable dependencies.",
 }
 
-EVIDENCE = {
+EVIDENCE = {                                   # fallback reasons when SHAP is unavailable
     "dependency_scanning": [("f_has_lockfile", "has a dependency lockfile"), ("f_eco_javascript", "npm project"),
                             ("f_eco_python", "Python project"), ("f_eco_java", "Java project")],
     "container_scanning": [("f_has_dockerfile", "has a Dockerfile / compose file")],
@@ -63,6 +68,16 @@ class Recommender:
         self.actions = self._load_actions(catalog_labels)
         self.slug_cats = {a["slug"]: a.get("categories", []) for a in self.actions}
         self._catalog = None
+        self._explainers = {}
+
+    def explainer(self, calibrated=True):
+        """SHAP explainer for the GBM behind the (calibrated or raw) scores; None if shap is missing."""
+        if not explain.AVAILABLE or "gbm" not in self.bundle:
+            return None
+        key = bool(calibrated and self.bundle.get("calibrators"))
+        if key not in self._explainers:
+            self._explainers[key] = explain.GBMExplainer(self.bundle, calibrated=key)
+        return self._explainers[key]
 
     # ------------------------------------------------------------------ catalogue
     @staticmethod
@@ -116,7 +131,9 @@ class Recommender:
         return f
 
     # ------------------------------------------------------------------ scoring
-    def recommend(self, f, model="gbm", raw_scores=False, k=5, min_score=0.05):
+    def recommend(self, f, model="gbm", raw_scores=False, k=5, min_score=0.05, n_reasons=3):
+        """Each shown category gets "why" (short reasons) and, with SHAP, "shap": every feature's
+        contribution (log-odds), largest first, and "why_source" = "shap" or "rules"."""
         b = self.bundle
         x = np.array([[float(f.get(c) or 0) for c in b["feature_cols"]]])
         calibrated = model == "gbm" and bool(b.get("calibrators")) and not raw_scores
@@ -141,10 +158,17 @@ class Recommender:
         repo_eco = self._repo_ecosystems(f)
         scores = sorted(zip(self.cats, probs), key=lambda t: -t[1])
         ranked = [(c, p_) for c, p_ in scores if c not in covered]
+        ex = self.explainer(calibrated) if model == "gbm" else None
         shown = []
         for c, p_ in [(c, p_) for c, p_ in ranked if p_ >= min_score][:k]:
-            shown.append({"category": c, "score": float(p_),
-                          "why": [txt for col, txt in EVIDENCE.get(c, []) if (f.get(col) or 0) > 0],
+            if ex is not None:                  # SHAP: the features that pushed this score up the most
+                contrib = ex.explain(f, c)
+                why = [r["text"] for r in contrib if r["contribution"] > 0][:n_reasons]
+                src = "shap"
+            else:
+                contrib, src = None, "rules"
+                why = [txt for col, txt in EVIDENCE.get(c, []) if (f.get(col) or 0) > 0]
+            shown.append({"category": c, "score": float(p_), "why": why, "why_source": src, "shap": contrib,
                           "tip": TIPS.get(c),
                           "actions": [self._describe(a, i) for i, a in enumerate(self.best_actions(c, repo_eco))]})
         return {"scores": [(c, float(p_)) for c, p_ in scores], "existing": existing, "covered": covered,

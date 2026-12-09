@@ -46,6 +46,7 @@ RESULTS_COMBINED_DIR = _dir(ROOT / "results" / "combined_model" / "latest")
 RESULTS_CATEGORIZER_DIR = _dir(ROOT / "results" / "categorizer")
 RESULTS_RQ3_DIR = _dir(ROOT / "results" / "rq3_associations")
 RESULTS_SHAP_DIR = _dir(ROOT / "results" / "shap")
+RESULTS_CODE_DIR = _dir(ROOT / "results" / "code_model")
 
 DEBUG_DIR = _dir(ROOT / "archive" / "debug")  # scraper screenshots of pages that failed
 BACKUPS_DIR = _dir(ROOT / "archive" / "backups")
@@ -102,6 +103,11 @@ NEED_VALIDATION = _f(INTERIM_DIR, "need_validation.csv")
 SNAPSHOTS_DIR = _dir(DATA / "snapshots")      # checked-out trees, only kept with --keep (large)
 SNAPSHOTS_CSV = _f(INTERIM_DIR, "snapshots.csv")              # one row per fetch attempt (status, counts)
 SNAPSHOT_FILES = _f(INTERIM_DIR, "snapshot_files.jsonl")      # one line per fetched repo: its file list
+CODE_SAMPLE = _f(INTERIM_DIR, "code_sample.csv")              # step 17c: which snapshot is used where
+DETECTOR_RUNS = _f(INTERIM_DIR, "detector_runs.csv")          # step 18: one row per snapshot, per-tool status
+DETECTOR_FINDINGS = _f(INTERIM_DIR, "detector_findings.jsonl")  # step 18: findings with file paths
+SEMGREP_RULES = _f(CONFIG_DIR, "semgrep_rules.yml")           # pinned Semgrep ruleset (downloaded once)
+EMBEDDINGS_DIR = _dir(DATA / "embeddings")    # step 19: <model>_<max_files>/shard_*.npz + .json
 
 # ------------------------------------------------------------------ backups (written by scripts)
 LISTING_DETAILS_BACKUP = _f(BACKUPS_DIR, "listing_details.backup.jsonl")
@@ -159,6 +165,11 @@ def rq3_result(name: str) -> str:
 def shap_result(name: str) -> str:
     """Any output of d_combined_model/11b_shap_importance.py."""
     return _f(RESULTS_SHAP_DIR, name)
+
+
+def code_result(name: str) -> str:
+    """Any output of the g_code_model steps (17b checks, later embeddings/model results)."""
+    return _f(RESULTS_CODE_DIR, name)
 
 
 # ------------------------------------------------------------------ helpers

@@ -325,6 +325,8 @@ def main():
     ap.add_argument("--tag", default="", help="suffix for the output folder, e.g. files_only")
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--no-tab", action="store_true", help="files only, without the [TAB] token")
+    ap.add_argument("--max-files", type=int, default=None,
+                    help="use only the first N files per repo (tests smaller caps than step 19's 256)")
     ap.add_argument("--no-file-findings", action="store_true", help="drop per-file findings from file tokens")
     ap.add_argument("--intent-labels", default=None, help="CSV with repository,intent (optional)")
     ap.add_argument("--splits", default="owner,temporal")
@@ -369,6 +371,8 @@ def main():
     t0 = time.time()
     mkeys = [keys[i] for i in main_idx]
     files = load_files(emb_dir, mkeys)
+    if args.max_files:          # files are stored in priority order, so the first k = what a cap of k keeps
+        files = {k: (V[:args.max_files], meta[:args.max_files]) for k, (V, meta) in files.items()}
     finds = {} if args.no_file_findings else file_findings(mkeys)
     lang_count = pd.Series([f.get("lang") or "" for k in mkeys for f in files[k][1]]).value_counts()
     langs = [l for l in lang_count.index if l][:20]

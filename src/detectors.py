@@ -206,7 +206,10 @@ def run_zizmor(root, files, snapshot_date, timeout):
         loc = (f.get("locations") or [{}])[0]
         row = _find_key(loc, "start_point")
         det = f.get("determinations") or {}
-        out.append({"tool": "zizmor", "path": _rel(_find_key(loc, "given_path") or "", root),
+        # zizmor >= 1.x calls it verbatim_path (older: given_path). Step 18 ran with the old key only, so
+        # its zizmor findings have path "" - the step 21 model never saw per-file zizmor features.
+        path = _find_key(loc, "given_path") or _find_key(loc, "verbatim_path") or ""
+        out.append({"tool": "zizmor", "path": _rel(path, root),
                     "line": (row or {}).get("row", -1) + 1 if row else None,
                     "rule": f.get("ident", ""), "severity": _sev(det.get("severity")),
                     "confidence": str(det.get("confidence", "")).lower()})

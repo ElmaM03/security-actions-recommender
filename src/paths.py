@@ -40,6 +40,7 @@ LABEL_SHEETS_DIR = _dir(ROOT / "labels" / "sheets")
 MODELS_CARDOEN_DIR = _dir(ROOT / "models" / "cardoen")
 MODELS_COMBINED_DIR = _dir(ROOT / "models" / "combined")
 MODELS_SETFIT_DIR = _dir(ROOT / "models" / "setfit")
+MODELS_CODE_DIR = _dir(ROOT / "models" / "code_model")   # step 23a: final transformer bundle
 
 RESULTS_CARDOEN_DIR = _dir(ROOT / "results" / "cardoen_model")
 RESULTS_COMBINED_DIR = _dir(ROOT / "results" / "combined_model" / "latest")

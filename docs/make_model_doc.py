@@ -1,6 +1,6 @@
 """Build docs/new_model_details.docx: the code-based recommender, every number and the reason for each choice.
 
-Numbers are copied from results/ (steps 17-23) and the Zenodo record; re-run after results change.
+Numbers are copied from results/ (steps 22-33) and the Zenodo record; re-run after results change.
 Needs python-docx:  python docs/make_model_doc.py
 """
 from pathlib import Path
@@ -108,8 +108,8 @@ def decisions(rows, caption="Decisions and justification"):
 
 # ------------------------------------------------------------------ title
 doc.add_heading("Code-based security Actions recommender: model details", level=0)
-para("MSR project (Elma and Abdul). Version of 2026-12-09. Every number below comes from the project's result "
-     "files (steps 17 to 23) and the Zenodo record of the dataset.", italic=True)
+para("Course project (Elma and Abdul). Updated after the step 30 feature ablation. Every number below comes from the project's result "
+     "files (steps 22 to 33, 30) and the Zenodo record of the dataset.", italic=True)
 
 h1("1. Summary")
 para("The recommender reads a repository's actual code as it was just before the repository adopted (or did not adopt) "
@@ -124,22 +124,24 @@ table(["Headline result (owner-grouped 5-fold CV, 2,782 repos)", "Value"], [
     ["Gain over trees on the repo table (paired bootstrap)", "+0.022 [+0.005, +0.036]"],
     ["Scanner rules alone / popularity", "0.560 / 0.500"],
     ["Ranking MRR, transformer vs popularity", "0.855 vs 0.831"],
+    ["README only / README + metadata / + scanners (step 30)", "0.630 / 0.718 / 0.728"],
     ["Live tool reproduces training features (20 repos)", "20/20 identical, cosine 1.0000"],
 ], widths=[4.3, 2.4])
 
 h2("Pipeline at a glance")
 table(["Step", "Script", "What it does"], [
-    ["04 / 04b", "b_cardoen_model/04, 04b", "Find each repo's first security action in Cardoen's workflow histories; give non-adopters a matched snapshot date"],
-    ["15", "e_categorizer/15", "Assign each Marketplace security action to categories (hand labels + TF-IDF/SetFit)"],
-    ["17", "g_code_model/17_fetch_snapshots", "git-fetch each repo at the parent of its cutoff commit; list and classify files"],
-    ["17b / 17c", "g_code_model/17b, 17c", "Checks (period, gate, strict) and the final sample with each row's role"],
-    ["18", "g_code_model/18 (detectors.py)", "Run the six scanners on every snapshot"],
-    ["19 / 19b", "g_code_model/19, 19b", "Choose up to 256 files per repo, embed with CodeT5+; justify the cap"],
-    ["20", "g_code_model/20_baselines", "Baselines: popularity, rules, likeness, logistic regression, gradient boosting"],
-    ["21", "g_code_model/21_train_transformer", "File-level transformer, owner and temporal splits, ablations"],
-    ["22", "g_code_model/22_explanations", "Test whether attention is faithful; group-removal explanations"],
-    ["23a / 23", "g_code_model/23a, 23 (code_recommender.py)", "Final model on all data; live recommender CLI and app tab"],
-    ["26", "g_code_model/26_human_judgment", "Blind human rating of ours vs popularity (in progress)"],
+    ["06 / 07", "build_usage_table, pick_negative_cutoffs", "Find each repo's first security action in Cardoen's workflow histories; give non-adopters a matched snapshot date"],
+    ["14", "setfit_categorizer", "Assign each Marketplace security action to categories (hand labels + TF-IDF/SetFit)"],
+    ["22", "fetch_snapshots", "git-fetch each repo at the parent of its cutoff commit; list and classify files"],
+    ["23 / 24", "check_snapshots, build_code_sample", "Checks (period, gate, strict) and the final sample with each row's role"],
+    ["25", "run_detectors (lib/detectors.py)", "Run the six scanners on every snapshot"],
+    ["26 / 27", "check_file_cap, embed_files", "Justify the 256-file cap; choose up to 256 files per repo and embed them with CodeT5+"],
+    ["28", "baselines", "Baselines: popularity, rules, likeness, logistic regression, gradient boosting"],
+    ["29", "train_transformer", "File-level transformer, owner and temporal splits, ablations"],
+    ["30", "feature_ablation", "Feature ablation: README only -> metadata -> file names -> scanners -> full; file caps; early adopters"],
+    ["31", "explanations", "Test whether attention is faithful; group-removal explanations"],
+    ["32 / 33", "train_final_model, recommend_code (lib/code_recommender.py)", "Final model on all data; live recommender CLI and app tab"],
+    ["34", "human_judgment", "Blind human rating of ours vs popularity (in progress)"],
 ], widths=[0.8, 2.1, 3.8])
 
 # ------------------------------------------------------------------ data
@@ -166,7 +168,7 @@ table(["Year", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026*"],
       caption="Table 2.2  Workflow file changes per year (*2026 up to March 26)", font=8.5)
 
 h2("2.2 Dependents dataset (supporting dataset)")
-para("Our own collection (steps 08 to 10): for each security action, repositories that use it, found through GitHub's "
+para("Our own collection (steps 09 to 11): for each security action, repositories that use it, found through GitHub's "
      "\"dependents\" pages and GitHub code search over workflow files.")
 table(["Stage", "Count"], [
     ["Rows found (action, repo)", "238,019 (code search 134,526; dependents page 94,603; both 8,890)"],
@@ -183,14 +185,14 @@ decisions([
     ["Defined, citable sample", "Peer-reviewed, versioned, DOI, clear quality filters", "Dependents depend on GitHub search: default branches only, files < 384 KB, at most 1,000 results per query, counts differ from the website, no quality filter."],
     ["Exact adoption timing", "Full workflow histories", "We see when an action was first added and that a non-adopter never added one. Code search only sees current users, which favours recent adoptions: half the dependent snapshots are after 2026-03-14 and only 649 of 1,496 are in Cardoen's period."],
     ["Clean first adoptions", "Strict filter on dependents", "4,340 dependents already had another security action before the one found; 190 adopted at repo creation (no 'before' code)."],
-    ["Tested empirically", "Train with and without 359 clean dependents (step 20)", "No gain: core AUC 0.717 -> 0.720 (owner split), and worse on the time split (0.708 -> 0.685)."],
+    ["Tested empirically", "Train with and without 359 clean dependents (step 28)", "No gain: core AUC 0.717 -> 0.720 (owner split), and worse on the time split (0.708 -> 0.685)."],
 ], caption="Table 2.4  Dataset choice")
 
 h2("2.4 Sample used by the code model")
 para("Reading code, scanning and embedding costs far more per repository than the metadata model's API calls, so the "
      "code model uses a stratified random sample: 1,500 repositories were drawn from each of the three groups.")
 table(["Stage", "Adopters", "Non-adopters", "Dependents", "Total"], [
-    ["Sampled (step 17, 1,500 per group)", "1,500", "1,500", "1,500", "4,500"],
+    ["Sampled (step 22, 1,500 per group)", "1,500", "1,500", "1,500", "4,500"],
     ["Fetched successfully", "1,469", "1,488", "1,496", "4,453"],
     ["Pass the gate (something to secure)", "1,430", "1,456", "1,377", "4,263"],
     ["Snapshot before 2026-01-01 (in period)", "1,397", "1,456", "649", "3,502"],
@@ -220,8 +222,8 @@ para("Accuracy rises quickly up to ~1,700 training repos and then levels off; th
 h2("2.5 Labels: what counts as adoption and which category")
 para("A repository adopts when a commit first adds a catalogue security action to a workflow. The catalogue is the GitHub "
      "Marketplace security category (about 3,100 actions) plus a short list of well-known actions missing from it. "
-     "Each action is mapped to categories by the step 15 categoriser.")
-table(["Categoriser (step 15, hand-labelled gold set)", "Micro F1", "Macro F1"], [
+     "Each action is mapped to categories by the step 14 categoriser.")
+table(["Categoriser (step 14, hand-labelled gold set)", "Micro F1", "Macro F1"], [
     ["Keyword rules only", "0.591", "0.621"],
     ["TF-IDF + keywords (tuned)", "0.631", "0.677"],
     ["TF-IDF + SetFit ensemble + keywords (tuned)", "0.632", "0.657"],
@@ -244,7 +246,7 @@ decisions([
 h1("3. Snapshots and leakage control")
 decisions([
     ["Snapshot = parent of the first-adoption commit", "Adopters are seen just before their first security action", "Otherwise the model would see the security tool itself and 'predict' what is already there."],
-    ["Matched dates for non-adopters (step 4b)", "Draw a date from adopters' adoption dates (within the repo's workflow period) and use the repo as it was then", "If non-adopters were taken at today's HEAD, the model could separate the groups by snapshot age instead of by what the repo is like."],
+    ["Matched dates for non-adopters (step 7)", "Draw a date from adopters' adoption dates (within the repo's workflow period) and use the repo as it was then", "If non-adopters were taken at today's HEAD, the model could separate the groups by snapshot age instead of by what the repo is like."],
     ["Fetch with git, never HEAD", "Shallow-fetch the cutoff commit and its parent, files > 1 MB skipped", "Code must come from the same moment as the label; git needs no token and is reproducible."],
     ["Advisories limited to the snapshot date", "osv-scanner only counts vulnerabilities published before the snapshot", "Using later advisories would leak knowledge from the future."],
     ["Owner-grouped splits", "All repos of one owner on the same side", "Owners have many near-identical template repos; splitting them would inflate results."],
@@ -266,7 +268,7 @@ decisions([
     ["Fast", "Median 19 s per repo for all six", "Makes 3,612 snapshots and live recommendations feasible."],
     ["Machine-readable with file and line", "JSON/SARIF output", "Needed for per-file inputs and for explanations users can check."],
     ["Not CodeQL", "-", "It must build compiled projects and takes minutes per repo; impossible at this scale."],
-    ["Scanners are instruments, not the prediction", "Findings are inputs to the model", "Scanner rules alone reach 0.560 core AUC vs 0.732 for the model; code alone (no findings) reaches 0.686."],
+    ["Scanners are instruments, not the prediction", "Findings are inputs to the model", "Scanner rules alone reach 0.560 core AUC vs 0.732 for the model; code alone (no findings, no table) reaches 0.703."],
 ], caption="Scanner decisions")
 
 # ------------------------------------------------------------------ files
@@ -280,16 +282,19 @@ table(["Files per repo", "Repos fully covered", "Structure files kept", "Source 
     ["256", "71.3%", "99.4%", "86.4%", "89.0%", "504,041"],
     ["512", "85.3%", "99.8%", "93.4%", "94.8%", "689,726 (+37%)"],
     ["1024", "93.9%", "100.0%", "97.3%", "97.9%", "867,383 (+72%)"],
-], widths=[0.9, 1.15, 1.15, 1.1, 1.1, 1.3], caption="Table 5.1  Coverage by cap (step 19b, 3,612 snapshots)", bold_rows=(2,))
+], widths=[0.9, 1.15, 1.15, 1.1, 1.1, 1.3], caption="Table 5.1  Coverage by cap (step 26, 3,612 snapshots)", bold_rows=(2,))
 table(["Files per repo", "Adoption AUC", "Core AUC", "MRR"], [
-    ["64", "0.651", "0.700", "0.840"], ["128", "0.665", "0.708", "0.849"], ["256", "0.676", "0.732", "0.855"],
-], widths=[1.5, 1.5, 1.5, 1.5], caption="Table 5.2  Transformer accuracy by cap (owner split, same test repos)", bold_rows=(2,))
+    ["64", "0.679", "0.734 [0.715, 0.751]", "0.852"], ["128", "0.676", "0.732 [0.714, 0.750]", "0.854"],
+    ["256", "0.676", "0.732 [0.713, 0.750]", "0.855"],
+], widths=[1.3, 1.4, 2.2, 1.3], caption="Table 5.2  Transformer accuracy by cap (owner split, same test repos, 3 seeds each; step 30)")
 decisions([
-    ["Cap of 256", "Embed at most 256 files per repo", "Fewer files is clearly worse (Table 5.2). At 256, 99.4% of structure files and 89% of source lines are kept; 512 adds 5.8 points of source lines for 37% more embedding cost, and the files cut are the lowest-priority ones."],
+    ["Cap of 256 for training", "Embed at most 256 files per repo", "At 256, 99.4% of structure files and 89% of source lines are kept, so file-level explanations can point to almost any relevant file. 512 adds 5.8 points of source lines for 37% more embedding cost."],
+    ["64 files would be enough for accuracy", "Tested in step 30", "Accuracy is the same at 64, 128 and 256 files (Table 5.2; the paired difference 64 vs 256 is +0.002 [-0.005, +0.008]). The priority order puts the informative files first. A 64-file live model would embed about 60% fewer files with the same accuracy."],
     ["Priority tiers", "Structure first, then source, config, tests/docs", "When a repo is too big, keep what matters most for security."],
 ], caption="File-cap decisions")
-para("Honest note: accuracy was still rising from 128 to 256 (+0.024), and 512 was not tested (it needs ~186,000 more "
-     "embeddings). The case for 256 rests on coverage and cost, not on flat accuracy; testing 512 is future work.", italic=True)
+para("Correction to an earlier version: single-seed runs suggested that 64 and 128 files were worse than 256. "
+     "With 3 seeds each (the same as the full model) the difference disappears. 512 files was not tested, and the flat "
+     "results from 64 to 256 suggest it would not help.", italic=True)
 
 # ------------------------------------------------------------------ encoder
 h1("6. File encoder: CodeT5+ 110M embedding")
@@ -309,7 +314,7 @@ decisions([
     ["Built for embeddings", "The -embedding variant", "Older encoders such as CodeBERT were not trained to make whole-file vectors."],
     ["Small", "110M parameters", "Runs on a laptop for live recommendations."],
     ["Frozen", "No fine-tuning", "2,782 repos are far too few to fine-tune 110M parameters without overfitting."],
-    ["Pinned version", "Exact revision recorded in the model bundle", "Results can be reproduced exactly; step 23 checks the live tool against training."],
+    ["Pinned version", "Exact revision recorded in the model bundle", "Results can be reproduced exactly; step 33 checks the live tool against training."],
 ], caption="Encoder decisions")
 
 # ------------------------------------------------------------------ repo table
@@ -326,7 +331,7 @@ table(["Group", "Columns", "Examples"], [
 decisions([
     ["Repo-level summary", "100 standardised numbers (training means and spreads) fed through a linear layer into one [TAB] token", "Totals, counts and 'did a scanner run' can't be seen from any single file; the ran/failed flags separate 'no findings' from 'scanner didn't run'."],
     ["Same table as the tree baseline", "gbm_tab uses exactly these columns", "Fair comparison: the transformer's gain then comes from reading files, not from extra information."],
-    ["Kept after ablation", "-", "Adding [TAB] raised core AUC 0.706 -> 0.732; blanking it in step 22 drops scores by 0.02-0.06, far more than any single file."],
+    ["Kept after ablation", "-", "Adding [TAB] raised core AUC 0.706 -> 0.732; blanking it in step 31 drops scores by 0.02-0.06, far more than any single file."],
 ], caption="Repo table decisions")
 
 # ------------------------------------------------------------------ model
@@ -347,7 +352,7 @@ table(["Hyperparameter", "Value", "Why"], [
 decisions([
     ["A transformer over files", "One token per file instead of one averaged vector", "A repo is a set of files and the evidence is spread across them. Attention can combine files (a Dockerfile plus a release workflow suggests signing); averaging loses that."],
     ["One model, 9 outputs", "Shared encoder, multi-label heads", "Tasks share the same evidence; learning them together helps rarer categories."],
-    ["Final model", "Trained on all 2,782 repos with 3 seeds (step 23a), saved with config, means/spreads, gate, prevalence and reference vectors", "Everything the live tool needs is in one bundle, so live and training features match."],
+    ["Final model", "Trained on all 2,782 repos with 3 seeds (step 32), saved with config, means/spreads, gate, prevalence and reference vectors", "Everything the live tool needs is in one bundle, so live and training features match."],
 ], caption="Model decisions")
 
 # ------------------------------------------------------------------ evaluation
@@ -359,6 +364,7 @@ decisions([
     ["Confidence intervals", "Bootstrap over repos; paired bootstrap for differences", "Differences are a few points of AUC, so we must show they are real."],
     ["Baseline ladder", "Popularity -> rules -> likeness -> logistic regression -> trees -> transformer", "Shows where the gains come from."],
     ["Ablations", "Code only -> + per-file findings -> + repo table", "Answers 'is it just repackaging scanner output?'"],
+    ["Feature ablation (step 30)", "README only -> + metadata -> + file names/manifests -> + scanners -> + all contents; same rows, folds and 3 seeds", "Answers the course question: is the README enough, and does each extra feature group pay for its complexity?"],
 ], caption="Table 9.1  Evaluation decisions")
 
 # ------------------------------------------------------------------ results
@@ -381,16 +387,19 @@ table(["Transformer vs", "Core AUC gain", "95% CI", "Adoption AUC gain", "95% CI
     ["Trees on everything", "+0.015", "[0.000, +0.029]", "+0.002", "[-0.015, +0.018]"],
 ], widths=[1.7, 1.1, 1.3, 1.3, 1.3], caption="Table 10.2  Paired bootstrap, same test repos")
 table(["Inputs", "Trees (averaged files)", "Transformer (file by file)", "Gain"], [
-    ["Code vectors only", "0.679", "0.686 (+ file kind, language, size)", "+0.007"],
+    ["Code vectors only", "0.679", "0.703 (+ file kind, language, size)", "+0.024"],
     ["+ per-file scanner findings", "not possible", "0.706", "-"],
     ["Everything (+ repo table)", "0.717", "0.732", "+0.015"],
 ], widths=[1.9, 1.5, 2.3, 1.0], caption="Table 10.3  Same information, different model (core AUC)")
 table(["Transformer version", "Core AUC", "Step gain"], [
     ["Scanner rules alone (reference)", "0.560", "-"],
-    ["Code only (file vectors + layout)", "0.686", "-"],
-    ["+ per-file scanner findings", "0.706", "+0.020"],
+    ["Code only (file vectors + layout)", "0.703", "-"],
+    ["+ per-file scanner findings", "0.706", "+0.003"],
     ["+ repo table ([TAB])", "0.732", "+0.026"],
-], widths=[3.2, 1.5, 1.5], caption="Table 10.4  Ablation")
+], widths=[3.2, 1.5, 1.5], caption="Table 10.4  Ablation (3 seeds each)")
+para("Code alone already reaches 0.703, far above scanner rules (0.560). Per-file findings add little on top of the code; "
+     "the repo table adds the most (+0.026).")
+
 table(["Category", "Positives", "Trees on everything", "Transformer", "Difference"], [
     ["SAST", "920", "0.671", "0.684", "+0.013"],
     ["Dependency scanning", "291", "0.722", "0.758", "+0.037"],
@@ -417,16 +426,47 @@ para("On newer repos the transformer is best at predicting adoption (+0.047 over
 table(["Capability", "Old metadata model", "Trees on averaged vectors", "Transformer"], [
     ["Reads the code itself", "no", "yes, as one average", "yes, file by file"],
     ["Links findings to specific files", "no", "no", "yes"],
-    ["Says which kinds of files drive a recommendation", "no", "no", "yes (tested, step 22)"],
+    ["Says which kinds of files drive a recommendation", "no", "no", "yes (tested, step 31)"],
     ["Points to files whose removal hurts the score most", "no", "no", "yes"],
     ["Needs a GitHub token", "yes", "no", "no"],
 ], widths=[2.5, 1.3, 1.5, 1.4], caption="Table 10.7  What only the transformer can do")
 para("Ranking: popularity always ranks SAST, dependency scanning and provenance first. The transformer's top 3 differs "
      "from popularity's in 33% of repos.")
 
+h2("Feature ablation and sensitivity (step 30)")
+para("Question from the course meeting: is the README enough, or does each extra group of features (languages, lines of "
+     "code, file names, manifests, scanner findings, full source code) improve accuracy? Each step adds one group; every "
+     "run uses the same 2,782 repos, folds and 3 seeds. The last column is the paired-bootstrap difference to the full "
+     "model on the same test repos.")
+table(["Step", "What the model sees", "Core AUC (owner)", "vs full model", "Adoption AUC", "MRR", "Core AUC (temporal)"], [
+    ["1", "README only", "0.630 [0.607, 0.652]", "-0.102 [-0.124, -0.081]", "0.599", "0.832", "0.614"],
+    ["2", "+ languages, lines of code, file counts per kind", "0.718 [0.697, 0.736]", "-0.014 [-0.026, -0.002]", "0.672", "0.851", "0.708"],
+    ["3", "+ file names and manifests (a token per file, no source content)", "0.709 [0.688, 0.730]", "-0.023 [-0.035, -0.011]", "0.661", "0.853", "0.704"],
+    ["4", "+ scanner findings", "0.728 [0.708, 0.747]", "-0.004 [-0.008, +0.000]", "0.669", "0.855", "0.699"],
+    ["5", "+ all file contents (full model)", "0.732 [0.713, 0.750]", "-", "0.676", "0.855", "0.697"],
+], widths=[0.45, 2.2, 1.25, 1.3, 0.75, 0.55, 0.85], caption="Table 10.8  Feature ladder", bold_rows=(4,), font=8.5)
+bullets([
+    ("README alone is not enough: ", "0.10 below the full model."),
+    ("Cheap metadata does most of the work: ", "languages, lines of code and file counts add +0.088; README + metadata (0.718) matches the best tree model (0.717)."),
+    ("File names without content do not help: ", "one token per file with only name-level inputs slightly lowers accuracy (0.718 -> 0.709)."),
+    ("Scanner findings close almost all of the remaining gap: ", "0.728, statistically level with the full model."),
+    ("Full source contents add little accuracy: ", "+0.004, not significant. Their value is the file-level explanations (which files and lines drive a recommendation), not the score."),
+])
+table(["Check", "Core AUC (owner)", "vs full model", "Meaning"], [
+    ["Code only (no table, no findings)", "0.703 [0.683, 0.721]", "-0.029 [-0.043, -0.015]", "Code content alone covers much, not all"],
+    ["Code + per-file findings (no table)", "0.706 [0.689, 0.724]", "-0.026 [-0.039, -0.013]", "Repo-level table matters"],
+    ["Full model, 64 files per repo", "0.734 [0.715, 0.751]", "+0.002 [-0.005, +0.008]", "64 files are enough"],
+    ["Full model, 128 files per repo", "0.732 [0.714, 0.750]", "+0.000 [-0.006, +0.006]", "Same as 256"],
+    ["Full model, 22 early adopters dropped", "0.729 [0.709, 0.746]", "different rows", "Results not driven by repos adopted within 6 days of creation"],
+], widths=[2.1, 1.35, 1.4, 1.85], caption="Table 10.9  Other checks (3 seeds each)", font=8.5)
+para("On the temporal split the simpler models are as good as the full model (README + metadata 0.708 vs 0.697); that "
+     "is one test set without a confidence interval, so read it as no clear difference on newer repos. With the same "
+     "inputs as the tree baseline gbm_tab plus README and manifest content (step 4), the transformer is significantly "
+     "better: 0.728 vs 0.710.")
+
 # ------------------------------------------------------------------ explanations
-h1("11. Explanations (step 22)")
-para("Many papers show attention maps as explanations without testing them. Step 22 retrains each fold and removes files "
+h1("11. Explanations (step 31)")
+para("Many papers show attention maps as explanations without testing them. Step 31 retrains each fold and removes files "
      "or groups of files, then measures how much the score drops.")
 table(["Target", "Top attended = most important file", "Top-10% attended beats random removal", "Score drop when [TAB] blanked"], [
     ["Adoption", "6.1%", "65%", "0.054"],
@@ -447,9 +487,9 @@ decisions([
 ], caption="Explanation decisions")
 
 # ------------------------------------------------------------------ live
-h1("12. Live recommender (step 23)")
+h1("12. Live recommender (step 33)")
 table(["Property", "Value"], [
-    ["Interface", "CLI (23_recommend.py) and a 'Code model' tab in the Streamlit app"],
+    ["Interface", "CLI (recommend_code.py) and a 'Code model' tab in the Streamlit app"],
     ["Input", "owner/repo (public), optional cutoff date"],
     ["Steps", "git fetch -> scanners -> file selection -> CodeT5+ -> transformer -> skip categories already covered -> rank actions -> reasons"],
     ["Training = live check", "20 training repos rebuilt live: 20/20 identical (table 100%, files 100%, cosine 1.0000, score difference 0.000)"],
@@ -462,7 +502,7 @@ decisions([
 ], caption="Live tool decisions")
 
 # ------------------------------------------------------------------ human
-h1("13. Human judgment study (step 26, in progress)")
+h1("13. Human judgment study (step 34, in progress)")
 decisions([
     ["Why", "Raters judge need directly", "Adoption is not the same as need: some projects should adopt a tool and never do."],
     ["Sample", "100 repos: 60 where our top 3 differs from popularity's, 40 where it matches, weighted back to the true 33% share", "Spends rating effort where the systems disagree while keeping estimates unbiased."],
@@ -475,7 +515,7 @@ h1("14. Deliberately left out")
 bullets([
     ("Intent prediction ", "(why a tool is adopted): not needed for the research questions."),
     ("Masked-file pretraining and import-graph attention bias: ", "extra complexity with uncertain gain at 2,782 repos."),
-    ("Testing a 512-file cap: ", "needs ~186,000 more embeddings; future work."),
+    ("A 64-file live model: ", "same accuracy as 256 (Table 5.2) with about 60% fewer embeddings; a retrain of the final model, not done yet."),
 ])
 h1("15. Limitations and threats to validity")
 bullets([
@@ -485,6 +525,8 @@ bullets([
     ("Rare categories. ", "Secret scanning (25) and SBOM (27) have few positives; their results are noisy, and secret scanning is worse than the tree model."),
     ("Modest gain over the best trees. ", "+0.015 core AUC with a CI touching zero; the case also rests on file-level explanations."),
     ("Label noise. ", "Categories come from a categoriser with micro F1 0.63 on hand-labelled actions."),
+    ("Early adopters. ", "22 adopters were snapshotted within 6 days of repo creation (25 more whose adoption was the first commit were already dropped). Dropping the 22 changes core AUC from 0.732 to 0.729."),
+    ("Full code adds little accuracy. ", "README + metadata + scanner findings reach 0.728 of the full model's 0.732 (Table 10.8); the case for reading code rests on explanations."),
     ("Scanner coverage. ", "Semgrep timed out on 12 snapshots, zizmor failed on 33, Checkov on 2; ran/failed flags tell the model."),
 ])
 

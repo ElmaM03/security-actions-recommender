@@ -7,11 +7,11 @@ Tabs
   Recommend   type owner/repo (live, needs a GitHub token) or pick a saved example (offline)
   Backtest    pick a held-out repo; see what the model would have recommended just before its first
               security action, next to what it actually adopted later
-  Code model  the new recommender (steps 17-23, src/code_recommender.py): reads the repo's code, runs
+  Code model  the new recommender (src/pipeline/7_code_model/, src/lib/code_recommender.py): reads the repo's code, runs
               six scanners, and scores it with the file-level transformer. No token needed (public repos)
 
-Uses the same code as the terminal demo (src/recommender.py), so the answers are identical to
-`python src/b_cardoen_model/07_recommend.py ...`. Each recommendation has a SHAP explanation (src/explain.py):
+Uses the same code as the terminal demo (src/lib/recommender.py), so the answers are identical to
+`python src/pipeline/5_metadata_model/recommend_metadata.py ...`. Each recommendation has a SHAP explanation (src/lib/explain.py):
 the reasons line and a "What drove this score" chart. The GitHub token stays in this browser session's
 memory and is never written to disk.
 """
@@ -27,7 +27,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "lib"))
 import paths  # noqa: E402
 from recommender import Recommender, nice  # noqa: E402
 

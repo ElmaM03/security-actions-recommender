@@ -1,6 +1,6 @@
 """Build two Excalidraw diagrams in docs/ (run: python docs/make_diagrams.py):
-  system_overview.excalidraw    the current, code-based recommender (steps 0-23, 26)
-  system_before_gbm.excalidraw  the original metadata recommender (gradient boosting, steps 0-16)
+  system_overview.excalidraw    the current, code-based recommender (steps 1-34)
+  system_before_gbm.excalidraw  the original metadata recommender (gradient boosting, steps 01-21)
 One colour = one meaning, explained in a legend; numbered lanes read top to bottom, left to right."""
 import json
 import random
@@ -117,11 +117,11 @@ def labels_lane(d, y, X0, W, new_model):
     d.lane("L1", X0, y, W, 330, "1  Labels: which security tools did projects adopt, and when?",
            "From real workflow histories. A label is taken at the commit just before the first security action.")
     bx = d.box("mk", X0 + 40, y + 110, 300, 110, DATA,
-               "GitHub Marketplace\n~3,100 security actions\n(steps 0-3)")
+               "GitHub Marketplace\n~3,100 security actions\n(steps 1-5)")
     cat = d.box("cat", X0 + 420, y + 110, 340, 110, MODEL,
-                "Action categoriser (13-15)\nTF-IDF + SetFit on READMEs\n-> 8 security categories")
+                "Action categoriser (12-14)\nTF-IDF + SetFit on READMEs\n-> 8 security categories")
     wh = d.box("wh", X0 + 40, y + 240 - 10, 300, 80, DATA,
-               "Workflow histories: Cardoen et al. (4)\n+ dependents via code search (8-10)", fs=15)
+               "Workflow histories: Cardoen et al. (6)\n+ dependents via code search (9-11)", fs=15)
     ev = d.box("ev", X0 + 420, y + 240 - 10, 340, 80, STEP,
                "Adoption events: first commit\nthat added each security action", fs=16)
     lab = d.box("lab", X0 + 860, y + 150, 360, 130, DATA,
@@ -159,21 +159,21 @@ def current():
            "snapshot is used.")
     r1, r2 = y + 100, y + 255
     snap = d.box("snap", X0 + 40, r1, 300, 130, STEP,
-                 "Pick the snapshot (17, 17c)\nparent of the adoption\ncommit; skip repos with\nnothing to secure",
+                 "Pick the snapshot (22, 24)\nparent of the adoption\ncommit; skip repos with\nnothing to secure",
                  fs=16, new=True)
     fetch = d.box("fetch", X0 + 400, r1, 300, 130, STEP,
-                  "Fetch the code with git (17)\nlabel every file: source,\ntest, Dockerfile, workflow,\n"
+                  "Fetch the code with git (22)\nlabel every file: source,\ntest, Dockerfile, workflow,\n"
                   "IaC, manifest, lockfile", fs=16, new=True)
     scan = d.box("scan", X0 + 760, r1, 390, 130, STEP,
-                 "Six security scanners (18)\nSemgrep (code), osv-scanner (deps),\nzizmor (workflows), Gitleaks "
+                 "Six security scanners (25)\nSemgrep (code), osv-scanner (deps),\nzizmor (workflows), Gitleaks "
                  "(secrets),\nHadolint (Dockerfiles), Checkov (IaC)\nonly advisories known at that date",
                  fs=15, new=True)
     find = d.box("find", X0 + 1210, r1 + 15, 350, 100, DATA,
                  "Findings per file\ntool, rule, severity, file:line", new=True)
     tab = d.box("tab", X0 + 1640, r1 + 10, 400, 110, DATA,
-                "Repo table (20)\nfile counts, languages, size,\nscanner counts per tool", fs=16, new=True)
+                "Repo table (28)\nfile counts, languages, size,\nscanner counts per tool", fs=16, new=True)
     emb = d.box("emb", X0 + 760, r2, 390, 85, STEP,
-                "Embed files (19): up to 256 files,\nCodeT5+ encoder, one vector per file", fs=16, new=True)
+                "Embed files (27): up to 256 files,\nCodeT5+ encoder, one vector per file", fs=16, new=True)
     vec = d.box("vec", X0 + 1210, r2, 350, 85, DATA,
                 "One input per file: vector + kind,\nlanguage, size + its findings", fs=15, new=True)
     d.arrow("a_snap_fetch", snap, fetch)
@@ -186,7 +186,7 @@ def current():
 
     # ---------------------------------------------------------------- lane 3: the model
     y = 790
-    d.lane("L3", X0, y, W, 500, "3  Model: a transformer that reads the files of a repository (21)",
+    d.lane("L3", X0, y, W, 500, "3  Model: a transformer that reads the files of a repository (29)",
            "One token per file plus two summary tokens. Attention lets every file look at every other file, then "
            "the [REPO] token makes the prediction.")
     ty = y + 115
@@ -208,10 +208,10 @@ def current():
                 fs=18, new=True)
     by = y + 360
     base_ = d.box("base", X0 + 40, by, 520, 110, CHECK,
-                  "Compared with (20): popularity (same list for everyone),\nscanner rules, gradient-boosted "
+                  "Compared with (28): popularity (same list for everyone),\nscanner rules, gradient-boosted "
                   "trees on the\nrepo table and on averaged file vectors", fs=15, dashed=True)
     final = d.box("final", X0 + 1010, by, 320, 110, STEP,
-                  "Final models (23a)\ntrained on all 2,782\nsnapshots, 3 averaged", fs=16, new=True)
+                  "Final models (32)\ntrained on all 2,782\nsnapshots, 3 averaged", fs=16, new=True)
     outb = d.box("outb", X0 + 1430, by - 5, 420, 120, MODEL,
                  "9 outputs from [REPO]\nadopts any security action? + 8 categories\n(calibrated probabilities)",
                  fs=16, new=True)
@@ -227,7 +227,7 @@ def current():
 
     # ---------------------------------------------------------------- lane 4: recommending
     y = 1340
-    d.lane("L4", X0, y, W, 400, "4  Recommending for a repository today (23)",
+    d.lane("L4", X0, y, W, 400, "4  Recommending for a repository today (33)",
            "Same steps as in training, so the model sees the same kind of input (checked on 20 repositories: "
            "identical). The code is deleted afterwards.")
     u = d.box("u", X0 + 40, y + 110, 220, 110, OUT, "User enters\nowner/repo\n(public, no token)", fs=16)
@@ -246,7 +246,7 @@ def current():
                "+ IaC scanning by a rule\n(repo has Terraform,\nKubernetes, Helm ...)", fs=15)
     o = d.box("o", X0 + 1310, y + 275, 730, 95, OUT,
               "Top 3 categories, each with reasons, findings, similar repos and 3 actions\n"
-              "Terminal tool (23_recommend.py) and Streamlit app, 'Code model' tab", fs=17)
+              "Terminal tool (recommend_code.py) and Streamlit app, 'Code model' tab", fs=17)
     d.arrow("a_u_p1", u, p1)
     d.arrow("a_p1_p2", p1, p2)
     d.arrow("a_p2_p3", p2, p3)
@@ -264,11 +264,11 @@ def current():
     d.lane("L5", X0, y, W, 250, "5  How we check that it works",
            "Every result in the paper comes from repositories the model did not see during training.")
     checks = [
-        ("c1", "Cross-validation (20, 21)\nowner-grouped folds + newest 20%\nAUC, MRR, hit@3 vs baselines"),
-        ("c2", "Ablations (21)\ncode only -> + file findings\n-> + repo table"),
-        ("c3", "Attention check (22)\nremove files / groups and\nscore again: is attention\nfaithful?"),
-        ("c4", "Live = training (23)\nrebuild 20 snapshots live:\nidentical features + scores"),
-        ("c5", "Human judgments (26)\n2 raters, blind: is the top 3\nuseful? ours vs popularity"),
+        ("c1", "Cross-validation (28, 29)\nowner-grouped folds + newest 20%\nAUC, MRR, hit@3 vs baselines"),
+        ("c2", "Ablations (29)\ncode only -> + file findings\n-> + repo table"),
+        ("c3", "Attention check (31)\nremove files / groups and\nscore again: is attention\nfaithful?"),
+        ("c4", "Live = training (33)\nrebuild 20 snapshots live:\nidentical features + scores"),
+        ("c5", "Human judgments (34)\n2 raters, blind: is the top 3\nuseful? ours vs popularity"),
     ]
     for i, (cid, txt) in enumerate(checks):
         d.box(cid, X0 + 40 + i * 403, y + 100, 375, 125, CHECK, txt, fs=16, dashed=True,
@@ -292,18 +292,18 @@ def before():
 
     # ---------------------------------------------------------------- lane 2: features
     y = 380
-    d.lane("L2", X0, y, W, 330, "2  Describing each repository with GitHub metadata (5, 9)",
+    d.lane("L2", X0, y, W, 330, "2  Describing each repository with GitHub metadata (8, 10)",
            "Taken at the commit just before the first security action; repositories that never adopted one are "
            "described as they are today.")
     cut = d.box("cut", X0 + 40, y + 110, 300, 120, STEP,
-                "Cutoff commit (4, 9)\njust before the first\nsecurity action", fs=16)
+                "Cutoff commit (6, 10)\njust before the first\nsecurity action", fs=16)
     api = d.box("api", X0 + 420, y + 110, 300, 120, STEP,
-                "GitHub API (5)\nneeds a token;\nfile list, workflows,\nrepo statistics", fs=16)
+                "GitHub API (8)\nneeds a token;\nfile list, workflows,\nrepo statistics", fs=16)
     feats = d.box("feats", X0 + 800, y + 95, 480, 150, DATA,
                   "About 58 repository facts\nlanguages, stars, contributors, age\nhas Dockerfile / lockfile / "
                   "Terraform\nworkflow triggers, uses secrets,\npublishes packages or releases", fs=16)
     need = d.box("need", X0 + 1360, y + 110, 360, 120, STEP,
-                 "Need scores (12)\nrule-based evidence per category\n(scanners only on a small sample)",
+                 "Need scores (17)\nrule-based evidence per category\n(scanners only on a small sample)",
                  fs=15)
     d.arrow("a_cut_api", cut, api)
     d.arrow("a_api_feats", api, feats)
@@ -311,13 +311,13 @@ def before():
 
     # ---------------------------------------------------------------- lane 3: model
     y = 760
-    d.lane("L3", X0, y, W, 330, "3  Model: gradient-boosted trees, one per category (6, 11)",
+    d.lane("L3", X0, y, W, 330, "3  Model: gradient-boosted trees, one per category (15, 18)",
            "Trained on Cardoen repositories plus dependents found by code search; owner-grouped train/test split.")
     base_ = d.box("base", X0 + 40, y + 110, 440, 150, CHECK,
-                  "Compared with (6, 11)\npopularity: same list for everyone\nkNN: 'repos like yours use X'\n"
+                  "Compared with (15, 18)\npopularity: same list for everyone\nkNN: 'repos like yours use X'\n"
                   "logistic regression", fs=16, dashed=True)
     gbm = d.box("gbm", X0 + 960, y + 110, 460, 150, MODEL,
-                "Gradient-boosted trees (11)\none classifier per category\ninput: the 58 repository facts\n"
+                "Gradient-boosted trees (18)\none classifier per category\ninput: the 58 repository facts\n"
                 "output: how likely the repo\nadopts that category", fs=16)
     cal = d.box("cal", X0 + 1500, y + 125, 360, 120, MODEL,
                 "Isotonic calibration\n-> a probability per category\n(0.3 = about 30% chance)", fs=16)
@@ -338,11 +338,11 @@ def before():
     p3 = d.box("p3", X0 + 960, y + 90, 290, 110, STEP,
                "Skip categories already\ncovered (actions in workflows,\nDependabot, Renovate)", fs=15)
     p4 = d.box("p4", X0 + 1310, y + 90, 330, 110, STEP,
-               "Explain with SHAP (11b)\nthe facts that pushed this\ncategory's score up", fs=15)
+               "Explain with SHAP (19)\nthe facts that pushed this\ncategory's score up", fs=15)
     p5 = d.box("p5", X0 + 1700, y + 90, 340, 110, STEP,
                "Pick actions from the catalogue\ntrust ranking: verified, well\nknown, fits the language", fs=15)
     o = d.box("o", X0 + 960, y + 250, 1080, 100, OUT,
-              "Top 5 categories, each with SHAP reasons and 3 actions\nTerminal demo (07_recommend.py)  and  "
+              "Top 5 categories, each with SHAP reasons and 3 actions\nTerminal demo (recommend_metadata.py)  and  "
               "Streamlit app: 'Recommend' and 'Backtest' tabs", fs=17)
     d.arrow("a_u_p1", u, p1)
     d.arrow("a_p1_p2", p1, p2)
@@ -359,9 +359,9 @@ def before():
     y = 1570
     d.lane("L5", X0, y, W, 250, "5  How it was checked", None)
     checks = [
-        ("c1", "Held-out test repositories (6, 11)\nprecision / recall@k, MRR,\nper-category AUC vs baselines"),
-        ("c2", "Categoriser evaluation (14, 15)\nhand-labelled actions, two raters\nagreement (kappa), F1"),
-        ("c3", "RQ3 adoption regression (16)\nwhich repository facts go with\nadopting security actions"),
+        ("c1", "Held-out test repositories (15, 18)\nprecision / recall@k, MRR,\nper-category AUC vs baselines"),
+        ("c2", "Categoriser evaluation (13, 14)\nhand-labelled actions, two raters\nagreement (kappa), F1"),
+        ("c3", "RQ3 adoption regression (21)\nwhich repository facts go with\nadopting security actions"),
     ]
     for i, (cid, s) in enumerate(checks):
         d.box(cid, X0 + 40 + i * 440, y + 80, 410, 130, CHECK, s, fs=16, dashed=True)

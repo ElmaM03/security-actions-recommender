@@ -1,0 +1,248 @@
+"""Shared data loading, features and metrics of the code model (src/pipeline/7_code_model/).
+
+Rows, labels, the repo-level [TAB] table and the evaluation metrics, all exactly as the baselines
+(baselines.py) use them. The transformer (train_transformer.py, src/lib/file_transformer.py), the explanations,
+the final model and the live recommender import them from here, so every step works on identical
+rows, folds and metrics.
+"""
+import json
+import time
+import warnings
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score, roc_auc_score
+
+import detectors
+import paths
+
+CORE = ["sast", "dependency_scanning", "provenance_signing", "workflow_hardening",
+        "dependency_updates", "container_scanning"]
+LOW = ["secret_scanning", "sbom_license"]
+HEADS = CORE + LOW
+TARGETS = ["adoption"] + HEADS
+KINDS = ["workflow", "other_ci", "manifest", "lockfile", "container", "iac", "security_config", "build",
+         "readme", "docs", "source", "test", "config", "other"]
+RULE_TOOL = {"sast": "semgrep", "dependency_scanning": "osv_scanner", "dependency_updates": "osv_scanner",
+             "sbom_license": "osv_scanner", "container_scanning": "hadolint",
+             "workflow_hardening": "zizmor", "secret_scanning": "gitleaks"}      # provenance: no detector
+SEED = 42
+# numpy 2.0 with Apple's Accelerate prints false "encountered in matmul" warnings (results are finite)
+warnings.filterwarnings("ignore", message=".*encountered in matmul", category=RuntimeWarning)
+
+
+# --------------------------------------------------------------------------- data
+def owner(repo):
+    return repo.split("/")[0].lower()
+
+
+def load_rows(args):
+    """Main, ablation-dependent and reference rows, each snapshot once, with labels."""
+    cs = pd.read_csv(paths.CODE_SAMPLE, dtype={"cutoff_commit": str})
+    cs = cs[(cs.use_main == 1) | (cs.use_ablation == 1) | (cs.use_reference == 1)]
+    cs = cs.drop_duplicates(["repository", "cutoff_commit"]).reset_index(drop=True)
+    cs["role"] = np.where(cs.use_main == 1, "main", np.where(cs.use_ablation == 1, "dep", "ref"))
+    cs["owner"] = cs.repository.map(owner)
+
+    mat = pd.read_csv(paths.find(args.labels)).drop_duplicates("repository").set_index("repository")
+    mat = mat.reindex(columns=HEADS).fillna(0).astype(int)
+
+    ev = pd.read_csv(paths.DEPS_USAGE_EVENTS_SETFIT, dtype=str)
+    ev = ev[ev.status == "ok"]
+    ev = ev.assign(cat=ev.categories.fillna("").str.split(r"[;|,]")).explode("cat")
+    ev["cat"] = ev.cat.str.strip()
+    ev = ev[ev.cat.isin(HEADS)]
+    at_commit = ev.groupby(["repository", "adopt_commit"]).cat.agg(set).to_dict()
+    any_commit = ev.groupby("repository").cat.agg(set).to_dict()
+
+    Y = np.zeros((len(cs), len(TARGETS)), dtype=int)
+    for i, r in enumerate(cs.itertuples()):
+        groups = str(r.group).split("+")
+        if "adopters" in groups and r.repository in mat.index:
+            Y[i, 1:] = mat.loc[r.repository].values
+        elif "dependents" in groups:
+            cats = at_commit.get((r.repository, r.cutoff_commit)) or any_commit.get(r.repository, set())
+            Y[i, 1:] = [int(h in cats) for h in HEADS]
+        Y[i, 0] = int(r.label == 1)
+    return cs, Y
+
+
+def _unit_mean(v, dim):
+    if len(v) == 0:
+        return np.zeros(dim, np.float32)
+    m = v.mean(0)
+    n = np.linalg.norm(m)
+    return m / n if n > 0 else m
+
+
+def load_pooled(emb_dir, keys):
+    """{(repo, cutoff): [mean all files | mean tier 0 | mean tier 1]} from the embed_files.py shards."""
+    want, out, dim = set(keys), {}, None
+    for j in sorted(Path(emb_dir).glob("shard_*.json")):
+        npz = j.with_suffix(".npz")
+        if not npz.exists():
+            continue
+        V = None
+        for e in json.loads(j.read_text()):
+            k = (e["repository"], e["cutoff_commit"])
+            if k not in want or k in out:
+                continue
+            if V is None:
+                V = np.load(npz)["vectors"].astype(np.float32)
+                dim = V.shape[1]
+            v = V[e["start"]:e["end"]]
+            tier = np.array([f["tier"] for f in e["files"]])
+            out[k] = np.concatenate([_unit_mean(v, dim), _unit_mean(v[tier == 0], dim),
+                                     _unit_mean(v[tier == 1], dim)])
+    return out, dim
+
+
+def structure_features(keys):
+    want, rows = set(keys), {}
+    with open(paths.SNAPSHOT_FILES) as fh:
+        for line in fh:
+            r = json.loads(line)
+            k = (r["repository"], r["cutoff_commit"])
+            if k not in want or k in rows or not r.get("files"):
+                continue
+            files = r["files"]
+            cnt = Counter(f["kind"] for f in files)
+            lines = defaultdict(int)
+            for f in files:
+                lines[f["kind"]] += f.get("lines") or 0
+            langs = Counter(f["lang"] for f in files if f["kind"] == "source" and f["lang"])
+            d = {"n_files": len(files), "max_depth": max(f["path"].count("/") for f in files),
+                 "n_langs": len(langs), "top_lang": langs.most_common(1)[0][0] if langs else ""}
+            d.update({f"n_{kd}": cnt.get(kd, 0) for kd in KINDS})
+            d.update({f"lines_{kd}": lines.get(kd, 0) for kd in ("source", "test", "config", "docs")})
+            rows[k] = d
+    return rows
+
+
+def detector_features(keys, top_rules=15):
+    """Counts per tool / severity / rule; failed tool -> NaN, nothing to scan -> 0."""
+    want = set(keys)
+    runs = pd.read_csv(paths.DETECTOR_RUNS, dtype=str).drop_duplicates(
+        ["repository", "cutoff_commit"], keep="last").set_index(["repository", "cutoff_commit"])
+    per, df_z, df_c = {}, Counter(), Counter()
+    with open(paths.DETECTOR_FINDINGS) as fh:
+        for line in fh:
+            r = json.loads(line)
+            k = (r["repository"], r["cutoff_commit"])
+            if k not in want:
+                continue
+            c, rules, pkgs = Counter(), defaultdict(set), set()
+            for f in r["findings"]:
+                t = f["tool"].replace("-", "_")
+                c[f"{t}_n"] += 1
+                if f["severity"] in ("high", "medium"):
+                    c[f"{t}_{f['severity']}"] += 1
+                rules[t].add(f["rule"])
+                if t == "zizmor":
+                    c["z:" + f["rule"]] += 1
+                elif t == "semgrep":
+                    for w in f.get("cwe") or []:
+                        c["cwe:" + str(w).split(":")[0].strip()] += 1
+                elif t == "osv_scanner":
+                    pkgs.add((f.get("ecosystem"), f.get("package")))
+            for t, s in rules.items():
+                c[f"{t}_rules"] = len(s)
+            c["osv_scanner_pkgs"] = len(pkgs)
+            df_z.update({x for x in c if x.startswith("z:")})
+            df_c.update({x for x in c if x.startswith("cwe:")})
+            per[k] = c                                              # last line wins (reruns)
+    extra = [x for x, _ in df_z.most_common(top_rules)] + [x for x, _ in df_c.most_common(top_rules)]
+    base = []
+    for t in detectors.ALL_TOOLS:
+        t = t.replace("-", "_")
+        base += [f"{t}_n", f"{t}_high", f"{t}_medium", f"{t}_rules"]
+    base.append("osv_scanner_pkgs")
+    rows = {}
+    for k in keys:
+        if k not in per or k not in runs.index:
+            continue
+        c, run = per[k], runs.loc[k]
+        d = {col: float(c.get(col, 0)) for col in base + extra}
+        for t in detectors.ALL_TOOLS:
+            t = t.replace("-", "_")
+            st = run.get(f"{t}_status")
+            d[f"{t}_ran"] = 1.0 if st == "ok" else 0.0
+            d[f"{t}_failed"] = 1.0 if st in ("error", "timeout") else 0.0
+            if d[f"{t}_failed"]:
+                for col in d:
+                    if col.startswith(t + "_") and col not in (f"{t}_ran", f"{t}_failed"):
+                        d[col] = np.nan
+                if t == "zizmor":
+                    d.update({x: np.nan for x in extra if x.startswith("z:")})
+                if t == "semgrep":
+                    d.update({x: np.nan for x in extra if x.startswith("cwe:")})
+        rows[k] = d
+    return rows
+
+
+def build_features(cs, emb_dir):
+    keys = list(zip(cs.repository, cs.cutoff_commit))
+    t0 = time.time()
+    pooled, dim = load_pooled(emb_dir, keys)
+    struct = structure_features(keys)
+    det = detector_features(keys)
+    have = [k in pooled and k in struct and k in det for k in keys]
+    print(f"features: {sum(have):,}/{len(keys):,} snapshots have vectors + file list + findings "
+          f"({time.time() - t0:.0f}s)")
+    lost = cs.loc[~np.array(have)].groupby("role").size().to_dict()
+    if lost:
+        print("  missing (dropped):", lost)
+    cs = cs.loc[have].reset_index(drop=True)
+    keys = list(zip(cs.repository, cs.cutoff_commit))
+    E = np.stack([pooled[k] for k in keys]).astype(np.float32)
+    raw = pd.DataFrame([{**struct[k], **det[k]} for k in keys])
+    return cs, np.array(have), E, dim, raw
+
+
+def tab_matrix(raw, cs):
+    """Numeric table: log1p counts, top-language one-hot (top 12 languages of the main rows)."""
+    top = cs.loc[cs.role == "main"].pipe(lambda d: raw.loc[d.index, "top_lang"]).replace("", np.nan) \
+        .value_counts().index[:12]
+    X = raw.drop(columns=["top_lang"]).copy()
+    for col in X.columns:
+        if not (col.endswith("_ran") or col.endswith("_failed")):
+            X[col] = np.log1p(X[col])
+    for lang in top:
+        X[f"lang_{lang}"] = (raw.top_lang == lang).astype(float)
+    return X
+
+
+# --------------------------------------------------------------------------- metrics
+def _auc(y, s, fn):
+    return fn(y, s) if 0 < y.sum() < len(y) else np.nan
+
+
+def ranking(S, Ytrue, pop):
+    keep = (Ytrue[:, 0] == 1) & (Ytrue[:, 1:].sum(1) > 0)
+    S, Yh = S[keep, 1:] + 1e-9 * pop, Ytrue[keep, 1:]           # popularity breaks exact ties
+    order = np.argsort(-S, axis=1, kind="stable")
+    r = np.take_along_axis(Yh, order, 1)
+    return {"mrr": (1.0 / (r.argmax(1) + 1)).mean(), "hit@1": r[:, 0].mean(),
+            "hit@3": r[:, :3].max(1).mean(), "recall@3": (r[:, :3].sum(1) / Yh.sum(1)).mean(),
+            "n_ranked": int(keep.sum())}
+
+
+def overall(S, Ytrue, pop):
+    m = {"adopt_roc_auc": _auc(Ytrue[:, 0], S[:, 0], roc_auc_score),
+         "adopt_pr_auc": _auc(Ytrue[:, 0], S[:, 0], average_precision_score)}
+    aucs = [_auc(Ytrue[:, 1 + HEADS.index(h)], S[:, 1 + HEADS.index(h)], roc_auc_score) for h in CORE]
+    m["core_macro_roc_auc"] = np.nanmean(aucs)
+    m.update(ranking(S, Ytrue, pop))
+    return m
+
+
+def bootstrap(S, Ytrue, pop, n=300):
+    rng = np.random.default_rng(SEED)
+    draws = defaultdict(list)
+    for _ in range(n):
+        i = rng.integers(0, len(S), len(S))
+        for k, v in overall(S[i], Ytrue[i], pop).items():
+            draws[k].append(v)
+    return {k: (np.nanpercentile(v, 2.5), np.nanpercentile(v, 97.5)) for k, v in draws.items()}

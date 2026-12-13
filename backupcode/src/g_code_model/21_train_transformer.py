@@ -128,6 +128,38 @@ def build_file_inputs(keys, files, finds, langs):
     return data, n_meta
 
 
+def tab_group(col):
+    """[TAB] column -> structure (file counts, lines, depth), lang (top-language one-hot) or scanners."""
+    if col.startswith("lang_"):
+        return "lang"
+    if col.startswith(("n_", "lines_")) or col in ("max_depth",):
+        return "structure"
+    return "scanners"
+
+
+def filter_files(files, kinds=None, content_kinds=None):
+    """Feature ablation. kinds: keep only these file kinds (a repo with none gets one empty placeholder
+    token). content_kinds: zero the CodeT5+ vector of every other kind, so those tokens only carry
+    name-level inputs (kind, tier, language, size, depth)."""
+    keep = set(kinds.split(",")) if kinds else None
+    content = set(content_kinds.split(",")) if content_kinds else None
+    out = {}
+    for k, (V, meta) in files.items():
+        if keep is not None:
+            idx = [i for i, f in enumerate(meta) if f["kind"] in keep]
+            if idx:
+                V, meta = V[idx], [meta[i] for i in idx]
+            else:
+                V = np.zeros((1, V.shape[1]), V.dtype)
+                meta = [{"path": "(none)", "kind": "none", "tier": 3, "lang": "", "lines": 0, "depth": 0,
+                         "n_chunks": 0}]
+        if content is not None:
+            V = V.copy()
+            V[[f["kind"] not in content for f in meta]] = 0
+        out[k] = (V, meta)
+    return out
+
+
 # --------------------------------------------------------------------------- model
 class Block(nn.Module):
     """Pre-norm transformer block that can return its attention weights (for explanations)."""
@@ -216,7 +248,8 @@ def train_one(ctx, tr, seed, args, device, log):
     pos = Y[fit].sum(0)
     pw = torch.tensor(np.clip(np.sqrt((len(fit) - pos) / np.maximum(pos, 1)), 1, 10), dtype=torch.float32,
                       device=device)
-    model = FileTransformer(data[0][0].shape[1], data[0][1].shape[1], 0 if tab is None else tab.shape[1],
+    d0 = next(d for d in data if d is not None)          # rows outside the main set have no tokens
+    model = FileTransformer(d0[0].shape[1], d0[1].shape[1], 0 if tab is None else tab.shape[1],
                             Y.shape[1], ctx["n_intent"], d=args.d, layers=args.layers, p=args.dropout).to(device)
     model.logit_shift.copy_(torch.log(pw))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -325,6 +358,15 @@ def main():
     ap.add_argument("--tag", default="", help="suffix for the output folder, e.g. files_only")
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--no-tab", action="store_true", help="files only, without the [TAB] token")
+    ap.add_argument("--kinds", default=None,
+                    help="feature ablation: keep only file tokens of these kinds, e.g. readme or readme,manifest")
+    ap.add_argument("--content-kinds", default=None,
+                    help="feature ablation: keep the CodeT5+ vector only for these kinds; other files keep their "
+                         "name-level inputs (kind, language, size, depth) but no content")
+    ap.add_argument("--tab-groups", default=None,
+                    help="feature ablation: [TAB] columns to keep, any of structure,lang,scanners (default all)")
+    ap.add_argument("--drop-early-days", type=int, default=None,
+                    help="sensitivity: drop adopters whose snapshot is 0..N days after the repo was created")
     ap.add_argument("--max-files", type=int, default=None,
                     help="use only the first N files per repo (tests smaller caps than step 19's 256)")
     ap.add_argument("--no-file-findings", action="store_true", help="drop per-file findings from file tokens")
@@ -360,8 +402,23 @@ def main():
     cs, Y = B.load_rows(args)
     cs, have, _E, _dim, raw = B.build_features(cs, emb_dir)
     Y = Y[have]
-    X = B.tab_matrix(raw, cs).values.astype(np.float32)
+    Xdf = B.tab_matrix(raw, cs)
+    if args.tab_groups:
+        want_g = {g.strip() for g in args.tab_groups.split(",")}
+        Xdf = Xdf[[c for c in Xdf.columns if tab_group(c) in want_g]]
+        print(f"[TAB] groups {sorted(want_g)}: {Xdf.shape[1]} columns")
+    X = Xdf.values.astype(np.float32)
     main_idx = np.flatnonzero(cs.role == "main")
+    if args.drop_early_days is not None:
+        age = {}
+        with open(paths.REPO_FEATURES) as fh:
+            for line in fh:
+                d = json.loads(line)
+                age[d["repository"]] = d.get("f_age_days_at_snapshot")
+        a = pd.to_numeric(cs.repository.map(age), errors="coerce").values
+        early = (Y[:, 0] == 1) & (a >= 0) & (a <= args.drop_early_days)
+        print(f"dropping {int(early[main_idx].sum())} adopters snapshotted 0-{args.drop_early_days} days after creation")
+        main_idx = main_idx[~early[main_idx]]
     keys = list(zip(cs.repository, cs.cutoff_commit))
     own = cs.owner.values
     date = pd.to_datetime(cs.snapshot_date, utc=True)
@@ -373,6 +430,8 @@ def main():
     files = load_files(emb_dir, mkeys)
     if args.max_files:          # files are stored in priority order, so the first k = what a cap of k keeps
         files = {k: (V[:args.max_files], meta[:args.max_files]) for k, (V, meta) in files.items()}
+    if args.kinds or args.content_kinds:
+        files = filter_files(files, args.kinds, args.content_kinds)
     finds = {} if args.no_file_findings else file_findings(mkeys)
     lang_count = pd.Series([f.get("lang") or "" for k in mkeys for f in files[k][1]]).value_counts()
     langs = [l for l in lang_count.index if l][:20]

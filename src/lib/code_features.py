@@ -38,6 +38,41 @@ def owner(repo):
     return repo.split("/")[0].lower()
 
 
+# --------------------------------------------------------------------------- splits
+HOLDOUT_SPLITS = ("test", "backtest")
+
+
+def holdout_splits(main_idx, Y, own, date_num, test_frac=0.2, backtest_frac=0.1, seed=SEED):
+    """The 70/20/10 design for the full sample, as {"test": [(train, test)], "backtest": [(train, backtest)]}.
+
+    backtest  the newest `backtest_frac` of rows by snapshot date: a model trained on the past, checked on
+              repos just before they adopted later (the prof's backtest). Its owners are removed from the
+              rest, so no owner is in both.
+    test      `test_frac` of all rows, drawn from the older rows by owner (StratifiedGroupKFold), stratified
+              on the rarest category each repo adopted (0 = non-adopter), so rare categories land in both.
+    train     everything else. Both splits share the same training rows; early stopping takes its own
+              validation part from them (file_transformer.train_one).
+    """
+    thr = np.quantile(date_num[main_idx], 1 - backtest_frac)
+    bt = main_idx[date_num[main_idx] >= thr]
+    rest = main_idx[(date_num[main_idx] < thr) & ~np.isin(own[main_idx], own[bt])]
+    # stratum = rarest adopted category (by count in `rest`), 0 for non-adopters
+    pos = Y[rest, 1:].sum(0)
+    order = np.argsort(pos)                                  # rarest first
+    strat = np.zeros(len(rest), int)
+    for rank, j in enumerate(order[::-1], 1):                # common first, so rarer ones overwrite
+        strat[Y[rest, 1 + j] == 1] = len(order) + 1 - rank
+    strat[(Y[rest, 0] == 1) & (strat == 0)] = len(order) + 1  # adopter of an unlisted category
+    # k folds with 2 of them as test gives test_frac of ALL rows: 2/k = test_frac * n_main / n_rest
+    k = max(3, int(round(2 * len(rest) / (test_frac * len(main_idx)))))
+    from sklearn.model_selection import StratifiedGroupKFold
+    sgk = StratifiedGroupKFold(n_splits=k, shuffle=True, random_state=seed)
+    folds = [b for _, b in sgk.split(rest, strat, own[rest])]
+    te = rest[np.concatenate(folds[:2])]
+    tr = rest[np.concatenate(folds[2:])]
+    return {"test": [(tr, te)], "backtest": [(tr, bt)]}, thr
+
+
 def load_rows(args):
     """Main, ablation-dependent and reference rows, each snapshot once, with labels."""
     cs = pd.read_csv(paths.CODE_SAMPLE, dtype={"cutoff_commit": str})

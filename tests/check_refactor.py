@@ -108,9 +108,12 @@ def run_startup(cmd, seconds, cwd=None, env=None):
     return "finished" if code == 0 else f"started cleanly, stopped after {seconds}s"
 
 
-def same_csv(a, b):
+def same_csv(a, b, extra_models=()):
+    """b must equal a. Rows of models added after the refactor (extra_models) are left out of b first."""
     import pandas as pd
     x, y = pd.read_csv(a), pd.read_csv(b)
+    if extra_models:
+        y = y[~y.model.isin(extra_models)].reset_index(drop=True)
     if not x.equals(y):
         raise AssertionError(f"{Path(a).name} differs from the original code's result")
 
@@ -270,8 +273,8 @@ def check_baselines(tmp):
     out = tmp / "baselines"
     run_cmd([PY, script("7_code_model/baselines.py"), "--quick", "--no-ci", "--out-dir", out], timeout=1800)
     for f in ("overall.csv", "per_category.csv"):
-        same_csv(REF / "baselines_quick" / f, out / f)
-    return "identical overall.csv and per_category.csv (--quick)"
+        same_csv(REF / "baselines_quick" / f, out / f, extra_models=("gbm_meta", "gbm_meta_snap"))
+    return "identical overall.csv and per_category.csv (--quick; gbm_meta models are new)"
 
 
 @check("offline", "train_transformer.py reproduces the original results")

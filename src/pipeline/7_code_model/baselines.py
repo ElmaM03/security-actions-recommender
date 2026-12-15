@@ -16,6 +16,8 @@ Inputs per snapshot
         + detectors (findings per tool and severity, distinct rules, top zizmor rules, top semgrep
         CWEs, vulnerable packages; a tool that failed is NaN, a tool with nothing to scan is 0)
   No stars, forks or dates (date_only is a control that should stay near AUC 0.5).
+  meta  the metadata model's 58 features (fetch_repo_features.py / fetch_deps_features.py), fetched at the
+        same snapshot commit. Only used by gbm_meta and gbm_meta_snap, to compare the two models fairly.
 
 Models
   popularity      same ranking for every repo (how often each category is adopted in training)
@@ -29,6 +31,11 @@ Models
   gbm_emb         gradient boosting on the pooled vectors (PCA to 64 dims, fitted per fold)
   gbm_all         gradient boosting on both
   lr_all          logistic regression on both
+  gbm_meta        gradient boosting on the metadata model's 58 features (the earlier recommender, retrained
+                  on these rows and folds). Stars, forks, contributors, releases, topics and languages are
+                  values from the fetch date, not the snapshot date, so they can leak the future.
+  gbm_meta_snap   the same without those current-value features: only what the snapshot itself shows
+                  (root files, ecosystems, workflows and their triggers, pinning, age at snapshot, fork)
 
 Splits (no owner is ever in both train and test)
   owner     5-fold cross-validation grouped by owner, stratified by adoption
@@ -77,12 +84,35 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from code_features import (CORE, HEADS, KINDS, LOW, RULE_TOOL, SEED, TARGETS,  # noqa: E402,F401
-                           _auc, bootstrap, build_features, detector_features, load_pooled, load_rows,
+from code_features import (CORE, HEADS, HOLDOUT_SPLITS, KINDS, LOW, RULE_TOOL, SEED, TARGETS,  # noqa: E402,F401
+                           _auc, bootstrap, build_features, detector_features, holdout_splits, load_pooled, load_rows,
                            overall, owner, ranking, structure_features, tab_matrix)
 
 MODELS = ["popularity", "date_only", "rules", "likeness_train", "likeness_ref",
-          "lr_emb", "gbm_tab", "gbm_emb", "gbm_all", "lr_all"]
+          "lr_emb", "gbm_tab", "gbm_emb", "gbm_all", "lr_all", "gbm_meta", "gbm_meta_snap"]
+
+# metadata features measured when they were fetched, not at the snapshot (see repo_features.py)
+META_CURRENT = ("f_log_stars", "f_log_forks", "f_log_contributors", "f_n_releases", "f_has_topics", "f_lang_")
+
+
+def meta_matrix(cs):
+    """The metadata model's f_ features for each row, matched on (repository, snapshot_commit).
+    Returns (all features, snapshot-time features only, column names of each)."""
+    rows = {}
+    for f in (paths.REPO_FEATURES, paths.DEPS_REPO_FEATURES_STRICT):
+        for line in open(paths.find(f)):
+            r = json.loads(line)
+            if "error" not in r:
+                rows.setdefault((r["repository"], r.get("snapshot_commit")), r)
+    keys = list(zip(cs.repository, cs.snapshot_commit.astype(str)))
+    df = pd.DataFrame([rows.get(k, {}) for k in keys])
+    cols = sorted(c for c in df.columns if c.startswith("f_"))
+    snap = [c for c in cols if not c.startswith(META_CURRENT)]
+    missing = sum(k not in rows for k in keys)
+    if missing:
+        print(f"metadata features missing for {missing:,} of {len(keys):,} rows (left as NaN)")
+    M = df.reindex(columns=cols).astype(float).values
+    return M, M[:, [cols.index(c) for c in snap]], cols, snap
 
 
 # --------------------------------------------------------------------------- models
@@ -170,7 +200,8 @@ def run_fold(ctx, tr, te):
     date = ctx["date"][:, None]
     feats = {"date_only": ("gbm", date), "lr_emb": ("lr", E), "gbm_tab": ("gbm", X),
              "gbm_emb": ("gbm", Ep), "gbm_all": ("gbm", np.hstack([Ep, X])),
-             "lr_all": ("lr", np.hstack([E, X]))}
+             "lr_all": ("lr", np.hstack([E, X])),
+             "gbm_meta": ("gbm", ctx["M"]), "gbm_meta_snap": ("gbm", ctx["M_snap"])}
     for name, (kind, F) in feats.items():
         for j in range(len(TARGETS)):
             out[name][:, j] = fit_score(kind, F[tr], Y[tr, j], W[tr], F[te])
@@ -182,14 +213,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--labels", default=paths.REPO_CATEGORY_MATRIX_SETFIT)
     ap.add_argument("--emb-dir", default=None, help="embed_files.py output (default data/embeddings/codet5p_256)")
-    ap.add_argument("--out-dir", default=paths.code_result("baselines"))
+    ap.add_argument("--out-dir", default=None, help="default results/code_model/baselines[_holdout]/")
     ap.add_argument("--folds", type=int, default=5)
+    ap.add_argument("--splits", default="owner,temporal",
+                    help="comma list of owner, temporal, holdout (holdout = 70/20/10 train/test/backtest; "
+                         "written to results/code_model/bigger_set_take2/baselines/ unless --out-dir is given)")
     ap.add_argument("--quick", action="store_true", help="owner split, main setting only, no CIs")
     ap.add_argument("--no-ci", action="store_true")
     ap.add_argument("--min-main", type=int, default=1000, help="stop if fewer main snapshots have vectors")
     args = ap.parse_args()
     emb_dir = args.emb_dir or code_embed.out_dir_for("codet5p", 256)
-    out_dir = Path(args.out_dir)
+    out_dir = Path(args.out_dir or paths.code_result("bigger_set_take2/baselines" if "holdout" in args.splits else "baselines"))
     out_dir.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
 
@@ -202,6 +236,7 @@ def main():
     W = np.where(cs.role == "dep", cs.date_weight.fillna(1.0), 1.0).astype(float)
     date = pd.to_datetime(cs.snapshot_date, utc=True)
     date_num = (date.dt.year + date.dt.dayofyear / 366).values.astype(float)
+    M, M_snap, meta_cols, snap_cols = meta_matrix(cs)
 
     pd.concat([cs[["repository", "cutoff_commit", "role"]], raw], axis=1).to_csv(out_dir / "features.csv",
                                                                                index=False)
@@ -216,18 +251,26 @@ def main():
     Ym = Y[main_idx]
     print(f"rows: main {len(main_idx):,} (adopters {Ym[:, 0].sum():,}), ablation dependents "
           f"{len(dep_idx):,}, reference dependents {len(ref_idx):,}; vectors {E.shape[1]} dims, "
-          f"tab {X.shape[1]} cols")
+          f"tab {X.shape[1]} cols, metadata {len(meta_cols)} cols ({len(snap_cols)} from the snapshot)")
     print("positives in main:", {h: int(Ym[:, 1 + j].sum()) for j, h in enumerate(HEADS)})
 
     ctx = {"E": E, "X": X, "Y": Y, "W": W, "raw": raw, "cs": cs, "dim": dim, "ref_idx": ref_idx,
-           "date": date_num}
+           "date": date_num, "M": M, "M_snap": M_snap}
 
     # splits as (train, test) index arrays into the full table; train never includes test owners
     own = cs.owner.values
     splits = {}
-    sgk = StratifiedGroupKFold(n_splits=args.folds, shuffle=True, random_state=SEED)
-    splits["owner"] = [(main_idx[a], main_idx[b]) for a, b in sgk.split(main_idx, Ym[:, 0], own[main_idx])]
-    if not args.quick:
+    wanted = [w.strip() for w in args.splits.split(",")]
+    if "owner" in wanted:
+        sgk = StratifiedGroupKFold(n_splits=args.folds, shuffle=True, random_state=SEED)
+        splits["owner"] = [(main_idx[a], main_idx[b]) for a, b in sgk.split(main_idx, Ym[:, 0], own[main_idx])]
+    if "holdout" in wanted:
+        hs, thr = holdout_splits(main_idx, Y, own, date_num)
+        splits.update(hs)
+        tr, te = hs["test"][0]
+        print(f"holdout split: train {len(tr):,}, test {len(te):,}, backtest {len(hs['backtest'][0][1]):,} "
+              f"(snapshots from {thr:.2f} on)")
+    if "temporal" in wanted and not args.quick:
         thr = np.quantile(date_num[main_idx], 0.8)
         te = main_idx[date_num[main_idx] >= thr]
         tr = main_idx[(date_num[main_idx] < thr) & ~np.isin(own[main_idx], own[te])]
@@ -259,7 +302,8 @@ def main():
                 res = overall(S[m][te], Y[te], pop)
                 if m == "popularity":     # constant within a fold: pooled AUC across folds is meaningless
                     res.update(adopt_roc_auc=0.5, adopt_pr_auc=Y[te, 0].mean(), core_macro_roc_auc=0.5)
-                ci = bootstrap(S[m][te], Y[te], pop) if (split == "owner" and not (args.quick or args.no_ci)) else {}
+                ci = (bootstrap(S[m][te], Y[te], pop) if (split in ("owner",) + HOLDOUT_SPLITS
+                                                           and not (args.quick or args.no_ci)) else {})
                 if m == "popularity":     # no CI for the fixed 0.5 values set above
                     ci = {k: v for k, v in ci.items()
                           if k not in ("adopt_roc_auc", "adopt_pr_auc", "core_macro_roc_auc")}
@@ -275,12 +319,12 @@ def main():
                                      "roc_auc": 0.5 if const else _auc(y, S[m][te, j], roc_auc_score),
                                      "pr_auc": y.mean() if const else
                                      _auc(y, S[m][te, j], average_precision_score)})
-                if split == "owner":
+                if split in ("owner",) + HOLDOUT_SPLITS:
                     for j, t in enumerate(TARGETS):
                         oof_rows.append(pd.DataFrame({"repository": cs.repository.values[te],
                                                       "cutoff_commit": cs.cutoff_commit.values[te],
                                                       "setting": setting, "model": m, "target": t,
-                                                      "y": Y[te, j], "score": S[m][te, j]}))
+                                                      "y": Y[te, j], "score": S[m][te, j], "split": split}))
 
     ov = pd.DataFrame(rows_all)
     ov.to_csv(out_dir / "overall.csv", index=False)
@@ -296,8 +340,9 @@ def main():
             print(f"\n== {setting} / {split}  (ranking over {int(t['n_ranked'].iloc[0])} adopters)")
             print(t.reindex(MODELS)[cols].round(3).to_string())
     pc = pd.DataFrame(rows_cat)
-    pc = pc[(pc.setting == "main") & (pc.split == "owner")].pivot(index="model", columns="target", values="roc_auc")
-    print("\n== per-category ROC-AUC (main / owner)")
+    first = next(iter(splits))
+    pc = pc[(pc.setting == "main") & (pc.split == first)].pivot(index="model", columns="target", values="roc_auc")
+    print(f"\n== per-category ROC-AUC (main / {first})")
     print(pc.reindex(MODELS)[TARGETS].round(3).to_string())
     print(f"\nDone in {(time.time() - t_start) / 60:.1f} min -> {out_dir}")
 

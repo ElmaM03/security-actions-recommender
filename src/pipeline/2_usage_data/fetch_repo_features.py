@@ -11,6 +11,9 @@ Output: repo_features.jsonl  (resumable; run again to continue)
 
 Run:    python fetch_repo_features.py --negatives 10000
         --negatives = how many never-adopted repos to sample (all adopters are always included)
+        python fetch_repo_features.py --code-sample
+        --code-sample = instead, every repo of the code model's main sample (code_sample.csv,
+                        use_main) that has no features yet, at the same cutoff commit
 """
 import sys as _sys
 from pathlib import Path as _Path
@@ -26,6 +29,8 @@ p.add_argument("--out", default=paths.REPO_FEATURES)
 p.add_argument("--negatives", type=int, default=10000)
 p.add_argument("--batch", type=int, default=5)
 p.add_argument("--seed", type=int, default=42)
+p.add_argument("--code-sample", action="store_true",
+               help="fetch the code model's main-sample repos (code_sample.csv) instead of a random sample")
 args = p.parse_args()
 
 token = os.environ.get("GITHUB_TOKEN") or exit("Set GITHUB_TOKEN first.")
@@ -34,7 +39,12 @@ catalog = load_catalog()
 repos = pd.read_csv(args.repos, dtype={"cutoff_commit": str})
 pos = repos[repos["n_security_actions"] > 0]
 neg = repos[repos["n_security_actions"] == 0]
-neg = neg.sample(min(args.negatives, len(neg)), random_state=args.seed)
+if args.code_sample:
+    cs = pd.read_csv(paths.CODE_SAMPLE, dtype={"cutoff_commit": str})
+    keep = set(cs.loc[cs["use_main"] == 1, "repository"])
+    pos, neg = pos[pos.repository.isin(keep)], neg[neg.repository.isin(keep)]
+else:
+    neg = neg.sample(min(args.negatives, len(neg)), random_state=args.seed)
 sample = pd.concat([pos, neg]).sample(frac=1, random_state=args.seed)
 print(f"Sample: {len(pos):,} adopters + {len(neg):,} non-adopters")
 

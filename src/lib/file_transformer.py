@@ -227,14 +227,27 @@ def make_batch(rows, data, tab, device, file_drop=0.0, rng=None):
 
 # --------------------------------------------------------------------------- training
 def train_one(ctx, tr, seed, args, device, log):
-    """Train on rows tr (owner-grouped 10% held out for early stopping); returns the best model."""
+    """Train on rows tr (owner-grouped 10% held out for early stopping); returns the best model.
+
+    Optional, for --with-deps: ctx["extra"] = rows added to training only (never to the validation part),
+    ctx["weights"] = per-row, per-target loss weights (0 = this target does not count for this row).
+    Without them the code path is the original one."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     Y, data, tab, own, intent = ctx["Y"], ctx["data"], ctx["tab"], ctx["own"], ctx["intent"]
     a, b = next(GroupShuffleSplit(1, test_size=0.1, random_state=seed).split(tr, groups=own[tr]))
     fit, val = tr[a], tr[b]
-    pos = Y[fit].sum(0)
-    pw = torch.tensor(np.clip(np.sqrt((len(fit) - pos) / np.maximum(pos, 1)), 1, 10), dtype=torch.float32,
+    Wr = ctx.get("weights")
+    if ctx.get("extra") is not None and len(ctx["extra"]):
+        fit = np.concatenate([fit, ctx["extra"]])
+    if Wr is None:
+        pos = Y[fit].sum(0)
+        neg = len(fit) - pos
+    else:                                   # count only the rows where a target counts
+        m = Wr[fit] > 0
+        pos = (Y[fit] * m).sum(0)
+        neg = m.sum(0) - pos
+    pw = torch.tensor(np.clip(np.sqrt(neg / np.maximum(pos, 1)), 1, 10), dtype=torch.float32,
                       device=device)
     d0 = next(d for d in data if d is not None)          # rows outside the main set have no tokens
     model = FileTransformer(d0[0].shape[1], d0[1].shape[1], 0 if tab is None else tab.shape[1],
@@ -242,6 +255,8 @@ def train_one(ctx, tr, seed, args, device, log):
     model.logit_shift.copy_(torch.log(pw))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     bce = nn.BCEWithLogitsLoss(pos_weight=pw)
+    bce_each = nn.BCEWithLogitsLoss(pos_weight=pw, reduction="none")
+    Wt = None if Wr is None else torch.tensor(Wr, dtype=torch.float32)
     ce = nn.CrossEntropyLoss(ignore_index=-1)
     Yt = torch.tensor(Y, dtype=torch.float32)
     It = torch.tensor(intent, dtype=torch.long)
@@ -249,7 +264,11 @@ def train_one(ctx, tr, seed, args, device, log):
     def loss_on(rows, train):
         e, m, p, t, _ = make_batch(rows, data, tab, device, args.file_drop if train else 0.0, rng)
         out, out_i, _ = model(e, m, p, t)
-        loss = bce(out, Yt[rows].to(device))
+        if Wt is None:
+            loss = bce(out, Yt[rows].to(device))
+        else:
+            w = Wt[rows].to(device)
+            loss = (bce_each(out, Yt[rows].to(device)) * w).sum() / w.sum().clamp(min=1e-6)
         if out_i is not None and (It[rows] >= 0).any():
             loss = loss + args.intent_weight * ce(out_i, It[rows].to(device))
         return loss

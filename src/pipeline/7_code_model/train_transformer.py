@@ -20,16 +20,27 @@ Train : AdamW (lr 1e-4, weight decay 0.05, dropout 0.2), file dropout (20% of fi
         dropout 0.1 the model overfit after 2 epochs (best val 0.556); these settings reach 0.548.
 Splits: baselines.py's owner 5-fold and temporal split (identical folds), Cardoen rows only (baselines.py
         showed the dependents do not help).
+        --with-deps tests that for the transformer: the date-matched dependents (use_ablation) are added to
+        training, the same rows baselines.py's main+deps setting adds (other owners than the test fold; on the
+        temporal split only snapshots older than the test set). They are all adopters, so they train the
+        8 category heads only (weighted by date_weight) and never the adoption head. Early stopping and all
+        scores stay on Cardoen rows, so the results compare directly with the Cardoen-only run.
 
 Output (results/code_model/transformer[_<tag>]/):
   overall.csv          split, model, metric, value, ci_low, ci_high     (same format as baselines.py)
   per_category.csv     split, model, target, n_pos, roc_auc, pr_auc
   oof.csv.gz           owner-split out-of-fold scores
-  vs_baselines.csv     paired bootstrap: transformer minus gbm_all / gbm_tab (owner split, same repos)
+  vs_baselines.csv     paired bootstrap: transformer minus gbm_all / gbm_tab / gbm_meta / gbm_meta_snap
+                       (owner split, same repos)
+  vs_cardoen_only.csv  (--with-deps) paired bootstrap: this run minus the Cardoen-only transformer
+                       (results/code_model/transformer/oof.csv.gz), adoption, core macro and every category
   top_files.csv.gz     per test snapshot: the 5 files the [REPO] token attended to most
                        (a first explanation; explanations.py checks them by removing the file)
 
 Run:  python src/pipeline/7_code_model/train_transformer.py --max-folds 1 --epochs 3     # quick test
+      python src/pipeline/7_code_model/train_transformer.py --with-deps --seeds 3   # -> transformer_with_deps/
+      python src/pipeline/7_code_model/train_transformer.py --compare-only   # redo vs_baselines.csv from the
+                                                                                # saved oof.csv.gz, no training
       python src/pipeline/7_code_model/train_transformer.py                              # owner + temporal
       python src/pipeline/7_code_model/train_transformer.py --no-tab --tag files_only    # ablation
 """
@@ -55,12 +66,23 @@ from sklearn.model_selection import StratifiedGroupKFold
 
 
 # --------------------------------------------------------------------------- comparison with baselines.py
-def paired_vs_baselines(oof_t, n_boot=300):
-    f = Path(paths.code_result("baselines")) / "oof.csv.gz"
+PAIRED = ["gbm_all", "gbm_tab", "gbm_meta", "gbm_meta_snap"]
+OOF_SPLITS = ("owner",) + B.HOLDOUT_SPLITS      # splits whose scores are saved and bootstrapped
+HOLDOUT_DIR = "bigger_set_take2"                # full-sample 70/20/10 results live in results/code_model/<this>/
+
+
+def paired_vs_baselines(oof_t, n_boot=300, split=None):
+    """split=None: the owner-CV baselines (results/code_model/baselines/);
+    split="test"/"backtest": the holdout baselines (results/code_model/bigger_set_take2/baselines/)."""
+    f = Path(paths.code_result("baselines" if split is None else HOLDOUT_DIR + "/baselines")) / "oof.csv.gz"
     if not f.exists():
         return pd.DataFrame()
     b = pd.read_csv(f, dtype={"cutoff_commit": str})
-    b = b[(b.setting == "main") & b.model.isin(["gbm_all", "gbm_tab", "popularity"])]
+    b = b[(b.setting == "main") & b.model.isin(PAIRED)]
+    if split is not None:
+        b = b[b.split == split]
+    oof_t = oof_t.drop(columns=["split"], errors="ignore")
+    others = [m for m in PAIRED if m in set(b.model)]          # older baseline runs lack the gbm_meta models
     b = b.pivot_table(index=["repository", "cutoff_commit", "target"], columns="model", values="score")
     t = oof_t.set_index(["repository", "cutoff_commit", "target"])[["y", "score"]].rename(columns={"score": "transformer"})
     w = t.join(b, how="inner").reset_index()
@@ -70,7 +92,7 @@ def paired_vs_baselines(oof_t, n_boot=300):
 
     def stats(df):
         res = {}
-        for m in ("transformer", "gbm_all", "gbm_tab"):
+        for m in ["transformer"] + others:
             a = df[df.target == "adoption"]
             res[("adopt_roc_auc", m)] = roc_auc_score(a.y, a[m])
             aucs = [roc_auc_score(g.y, g[m]) for _, g in df[df.target.isin(B.CORE)].groupby("target")
@@ -84,13 +106,51 @@ def paired_vs_baselines(oof_t, n_boot=300):
         s = keys.iloc[rng.integers(0, len(keys), len(keys))]
         st = stats(w.loc[pd.MultiIndex.from_frame(s)].reset_index())
         for metric in ("adopt_roc_auc", "core_macro_roc_auc"):
-            for m in ("gbm_all", "gbm_tab"):
+            for m in others:
                 draws[(metric, m)].append(st[(metric, "transformer")] - st[(metric, m)])
     rows = []
     for (metric, m), v in draws.items():
         rows.append({"metric": metric, "vs": m, "transformer": full[(metric, "transformer")],
                      "baseline": full[(metric, m)], "diff": full[(metric, "transformer")] - full[(metric, m)],
                      "ci_low": np.percentile(v, 2.5), "ci_high": np.percentile(v, 97.5)})
+    return pd.DataFrame(rows)
+
+
+def paired_vs_cardoen_only(oof_new, n_boot=300):
+    """This run minus the Cardoen-only transformer, same repositories: adoption, core macro and every target."""
+    f = Path(paths.code_result("transformer")) / "oof.csv.gz"
+    if not f.exists():
+        return pd.DataFrame()
+    old = pd.read_csv(f, dtype={"cutoff_commit": str}).set_index(["repository", "cutoff_commit", "target"])
+    new = oof_new.set_index(["repository", "cutoff_commit", "target"])
+    w = new[["y", "score"]].rename(columns={"score": "new"}).join(old[["score"]].rename(columns={"score": "old"}),
+                                                                   how="inner").reset_index()
+    keys = w[["repository", "cutoff_commit"]].drop_duplicates().reset_index(drop=True)
+    w = w.set_index(["repository", "cutoff_commit"])
+    rng = np.random.default_rng(B.SEED)
+
+    def stats(df):
+        res = {}
+        for m in ("new", "old"):
+            per = {t: roc_auc_score(g.y, g[m]) for t, g in df.groupby("target") if 0 < g.y.sum() < len(g)}
+            res.update({(t, m): v for t, v in per.items()})
+            res[("core_macro", m)] = np.mean([per[t] for t in B.CORE if t in per])
+        return res
+
+    full = stats(w.reset_index())
+    metrics = sorted({k for k, _ in full})
+    draws = defaultdict(list)
+    for _ in range(n_boot):
+        s = keys.iloc[rng.integers(0, len(keys), len(keys))]
+        st = stats(w.loc[pd.MultiIndex.from_frame(s)].reset_index())
+        for k in metrics:
+            if (k, "new") in st and (k, "old") in st:
+                draws[k].append(st[(k, "new")] - st[(k, "old")])
+    order = ["adoption", "core_macro"] + [t for t in B.HEADS]
+    rows = [{"target": k, "with_deps": full[(k, "new")], "cardoen_only": full[(k, "old")],
+             "diff": full[(k, "new")] - full[(k, "old")],
+             "ci_low": np.percentile(draws[k], 2.5), "ci_high": np.percentile(draws[k], 97.5)}
+            for k in order if (k, "new") in full and (k, "old") in full]
     return pd.DataFrame(rows)
 
 
@@ -115,7 +175,10 @@ def main():
                     help="use only the first N files per repo (tests smaller caps than embed_files.py's 256)")
     ap.add_argument("--no-file-findings", action="store_true", help="drop per-file findings from file tokens")
     ap.add_argument("--intent-labels", default=None, help="CSV with repository,intent (optional)")
-    ap.add_argument("--splits", default="owner,temporal")
+    ap.add_argument("--with-deps", action="store_true",
+                    help="also train the category heads on the date-matched dependents (output: transformer_with_deps)")
+    ap.add_argument("--splits", default="owner,temporal",
+                    help="comma list of owner, temporal, holdout (holdout = 70/20/10 train/test/backtest)")
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--max-folds", type=int, default=None, help="only the first N owner folds (testing)")
     ap.add_argument("--seeds", type=int, default=1, help="models per fold, averaged")
@@ -131,14 +194,34 @@ def main():
     ap.add_argument("--intent-weight", type=float, default=0.5)
     ap.add_argument("--device", default=None, help="cpu, mps or cuda (default: best available)")
     ap.add_argument("--no-ci", action="store_true")
+    ap.add_argument("--compare-only", action="store_true",
+                    help="only redo vs_baselines.csv from this output folder's oof.csv.gz (after re-running baselines.py)")
     ap.add_argument("--quiet", action="store_true", help="don't print every epoch")
     args = ap.parse_args()
 
     device = args.device or ("cuda" if torch.cuda.is_available() else
                              "mps" if torch.backends.mps.is_available() else "cpu")
     emb_dir = args.emb_dir or code_embed.out_dir_for("codet5p", 256)
+    if args.with_deps and not args.tag and not args.out_dir:
+        args.tag = "with_deps"                 # never overwrite the Cardoen-only results
+    if "holdout" in args.splits and not args.tag and not args.out_dir:
+        # full-sample 70/20/10 run: its own folder, never overwriting the owner-CV results
+        args.out_dir = paths.code_result(HOLDOUT_DIR + "/transformer")
     out_dir = Path(args.out_dir or paths.code_result("transformer" + (f"_{args.tag}" if args.tag else "")))
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.compare_only:
+        oof = pd.read_csv(out_dir / "oof.csv.gz", dtype={"cutoff_commit": str})
+        if "split" in oof and oof.split.isin(B.HOLDOUT_SPLITS).any():
+            # holdout run: compare each split with the holdout baselines, never the owner-CV ones
+            vs = pd.concat([paired_vs_baselines(oof[oof.split == s], split=s).assign(split=s)
+                            for s in B.HOLDOUT_SPLITS if (oof.split == s).any()])
+            label = "holdout splits"
+        else:
+            vs, label = paired_vs_baselines(oof), "owner split"
+        vs.to_csv(out_dir / "vs_baselines.csv", index=False)
+        print(f"== transformer minus baseline ({label}, same repos; 95% CI)")
+        print(vs.round(3).to_string(index=False))
+        return
     log = (lambda s: None) if args.quiet else (lambda s: print(s, flush=True))
     t_start = time.time()
 
@@ -168,23 +251,27 @@ def main():
     date = pd.to_datetime(cs.snapshot_date, utc=True)
     date_num = (date.dt.year + date.dt.dayofyear / 366).values.astype(float)
 
-    # per-file tokens for the main rows (other rows get empty placeholders; never used)
+    dep_idx = np.flatnonzero(cs.role == "dep") if args.with_deps else np.array([], dtype=int)
+
+    # per-file tokens for the main rows, and the dependents with --with-deps (other rows stay empty; never used)
     t0 = time.time()
-    mkeys = [keys[i] for i in main_idx]
+    tok_idx = np.concatenate([main_idx, dep_idx])
+    mkeys = [keys[i] for i in tok_idx]
     files = load_files(emb_dir, mkeys)
     if args.max_files:          # files are stored in priority order, so the first k = what a cap of k keeps
         files = {k: (V[:args.max_files], meta[:args.max_files]) for k, (V, meta) in files.items()}
     if args.kinds or args.content_kinds:
         files = filter_files(files, args.kinds, args.content_kinds)
     finds = {} if args.no_file_findings else file_findings(mkeys)
-    lang_count = pd.Series([f.get("lang") or "" for k in mkeys for f in files[k][1]]).value_counts()
+    lang_count = pd.Series([f.get("lang") or "" for k in mkeys[:len(main_idx)]  # main rows only: same inputs
+                            for f in files[k][1]]).value_counts()                  # with or without --with-deps
     langs = [l for l in lang_count.index if l][:20]
     mdata, n_meta = build_file_inputs(mkeys, files, finds, langs)
     del files
     data = [None] * len(cs)
-    for i, d in zip(main_idx, mdata):
+    for i, d in zip(tok_idx, mdata):
         data[i] = d
-    print(f"file tokens: {len(main_idx):,} snapshots, {sum(len(d[0]) for d in mdata):,} files, "
+    print(f"file tokens: {len(tok_idx):,} snapshots, {sum(len(d[0]) for d in mdata):,} files, "
           f"{mdata[0][0].shape[1]} + {n_meta} inputs per file ({time.time() - t0:.0f}s); device {device}")
 
     intent = np.full(len(cs), -1)
@@ -208,8 +295,26 @@ def main():
         te = main_idx[date_num[main_idx] >= thr]
         tr = main_idx[(date_num[main_idx] < thr) & ~np.isin(own[main_idx], own[te])]
         splits["temporal"] = [(tr, te)]
+    if "holdout" in wanted:
+        hs, thr = B.holdout_splits(main_idx, Y, own, date_num)
+        splits.update(hs)
+        tr, te = hs["test"][0]
+        bt = hs["backtest"][0][1]
+        print(f"holdout split: train {len(tr):,}, test {len(te):,}, backtest {len(bt):,} "
+              f"(snapshots from {thr:.2f} on); rows dropped as backtest owners: "
+              f"{len(main_idx) - len(tr) - len(te) - len(bt):,}")
+
+    # --with-deps: dependents never count for adoption (they are all adopters); categories by date_weight
+    weights = None
+    if args.with_deps:
+        weights = np.ones(Y.shape, np.float32)
+        weights[dep_idx, 0] = 0.0
+        weights[dep_idx, 1:] = cs.date_weight.fillna(1.0).values[dep_idx, None]
+        print(f"--with-deps: {len(dep_idx):,} dependents available for training (category heads only); "
+              f"category positives among them: {dict(zip(B.HEADS, Y[dep_idx, 1:].sum(0).astype(int)))}")
 
     rows_all, rows_cat, oof_rows, top_rows = [], [], [], []
+    trained = {}                               # (training rows, seed) -> model, see the holdout splits
     for split, folds in splits.items():
         S = np.full((len(cs), Y.shape[1]), np.nan)
         test_all = []
@@ -222,10 +327,22 @@ def main():
                 mu, sd = np.nanmean(X[tr], 0), np.nanstd(X[tr], 0)
                 tab = np.nan_to_num((X - mu) / np.where(sd > 0, sd, 1)).astype(np.float32)
             ctx = {"Y": Y, "data": data, "tab": tab, "own": own, "intent": intent, "n_intent": len(classes)}
+            if args.with_deps:                 # same rule as baselines.py's main+deps setting
+                extra = dep_idx[~np.isin(own[dep_idx], own[te])]
+                if split == "temporal":
+                    extra = extra[date_num[extra] < date_num[te].min()]
+                ctx.update(extra=extra, weights=weights)
+                log(f"  [{split}] fold {f}: + {len(extra):,} dependents in training")
             probs, att = 0, None
             for s in range(args.seeds):
                 log(f"  [{split}] fold {f}/{len(folds)}  seed {s + 1}/{args.seeds}  (train {len(tr):,}, test {len(te):,})")
-                model = train_one(ctx, tr, B.SEED + 100 * f + s, args, device, log)
+                # holdout test and backtest share their training rows: train each seed once, score both
+                key = (hash(tr.tobytes()), B.SEED + 100 * f + s)
+                if key in trained and not args.with_deps:
+                    model = trained[key]
+                    log("    (same training rows and seed as an earlier split: reusing that model)")
+                else:
+                    model = trained[key] = train_one(ctx, tr, B.SEED + 100 * f + s, args, device, log)
                 p, a = predict(model, te, ctx, device)
                 probs = probs + p / args.seeds
                 att = a if att is None else [x + y for x, y in zip(att, a)]
@@ -243,7 +360,7 @@ def main():
         te = np.concatenate(test_all)
         pop = Y[main_idx, 1:].mean(0)
         res = B.overall(S[te], Y[te], pop)
-        ci = B.bootstrap(S[te], Y[te], pop) if (split == "owner" and not args.no_ci) else {}
+        ci = B.bootstrap(S[te], Y[te], pop) if (split in OOF_SPLITS and not args.no_ci) else {}
         for k, v in res.items():
             lo, hi = ci.get(k, (np.nan, np.nan))
             rows_all.append({"split": split, "model": "transformer", "metric": k, "value": v,
@@ -253,10 +370,10 @@ def main():
             rows_cat.append({"split": split, "model": "transformer", "target": t, "n_pos": int(y.sum()),
                              "roc_auc": B._auc(y, S[te, j], roc_auc_score),
                              "pr_auc": B._auc(y, S[te, j], B.average_precision_score)})
-            if split == "owner":
+            if split in OOF_SPLITS:
                 oof_rows.append(pd.DataFrame({"repository": cs.repository.values[te],
                                               "cutoff_commit": cs.cutoff_commit.values[te], "model": "transformer",
-                                              "target": t, "y": Y[te, j], "score": S[te, j]}))
+                                              "target": t, "y": Y[te, j], "score": S[te, j], "split": split}))
 
     ov = pd.DataFrame(rows_all)
     ov.to_csv(out_dir / "overall.csv", index=False)
@@ -267,9 +384,10 @@ def main():
         json.dump({**vars(args), "device": device, "langs": langs, "intent_classes": classes}, fh, indent=1)
 
     # side by side with baselines.py (same rows and folds)
-    base = Path(paths.code_result("baselines")) / "overall.csv"
     cols = ["adopt_roc_auc", "core_macro_roc_auc", "mrr", "hit@1", "hit@3", "recall@3"]
     for split in splits:
+        base = Path(paths.code_result(HOLDOUT_DIR + "/baselines" if split in B.HOLDOUT_SPLITS
+                                      else "baselines")) / "overall.csv"
         t = ov[ov.split == split].pivot(index="model", columns="metric", values="value")
         if base.exists() and not args.max_folds:
             b = pd.read_csv(base)
@@ -280,10 +398,25 @@ def main():
     print("\n== per-category ROC-AUC (transformer)")
     print(pc.pivot(index="split", columns="target", values="roc_auc")[B.TARGETS].round(3).to_string())
 
-    if "owner" in splits and not args.max_folds:
+    if any(s in splits for s in B.HOLDOUT_SPLITS):
+        oof = pd.concat(oof_rows)
+        oof.to_csv(out_dir / "oof.csv.gz", index=False)
+        vs = pd.concat([paired_vs_baselines(oof[oof.split == s], split=s).assign(split=s)
+                        for s in B.HOLDOUT_SPLITS if s in splits])
+        if len(vs):
+            vs.to_csv(out_dir / "vs_baselines.csv", index=False)
+            print("\n== transformer minus baseline (holdout splits, same repos; 95% CI)")
+            print(vs.round(3).to_string(index=False))
+    elif "owner" in splits and not args.max_folds:
         oof = pd.concat(oof_rows)
         oof.to_csv(out_dir / "oof.csv.gz", index=False)
         vs = paired_vs_baselines(oof)
+        if args.with_deps:
+            vc = paired_vs_cardoen_only(oof)
+            if len(vc):
+                vc.to_csv(out_dir / "vs_cardoen_only.csv", index=False)
+                print("\n== with dependents minus Cardoen only (owner split, same repos; ROC-AUC, 95% CI)")
+                print(vc.round(3).to_string(index=False))
         if len(vs):
             vs.to_csv(out_dir / "vs_baselines.csv", index=False)
             print("\n== transformer minus baseline (owner split, same repos; 95% CI)")

@@ -25,7 +25,13 @@ Output: results/code_model/ablation/ablation_summary.csv  (+ .md), one row per r
         owner core AUC [95% CI], adoption AUC, MRR, hit@3, temporal core AUC, and the paired-bootstrap
         difference in core AUC against the full model (same test repos; not for no_early, whose rows differ).
 
+Holdout mode (--holdout): every run uses train_transformer.py --splits holdout (the full-sample 70/20/10
+        design); results go to results/code_model/bigger_set_take2/ablation/, the full model is reused from
+        bigger_set_take2/transformer/, and the table reports test and backtest instead of owner and temporal.
+        Paired differences against the full model are per split, on the same test (backtest) repos.
+
 Run:  python src/pipeline/7_code_model/feature_ablation.py run                 # all runs (~15-20 min each), resumable
+      python src/pipeline/7_code_model/feature_ablation.py run --holdout       # the same on the full sample
       python src/pipeline/7_code_model/feature_ablation.py run --only readme   # one run
       python src/pipeline/7_code_model/feature_ablation.py summary             # table only
       add --quick to any run for a 1-fold, 2-epoch smoke test (writes to --out-dir)
@@ -60,18 +66,33 @@ RUNS = [  # name, label, extra train_transformer.py arguments
     ("no_early", "Full model, early adopters dropped", ["--drop-early-days", "6"]),
 ]
 REUSE = {"full": "transformer", "files_only": "transformer_files_only"}   # train_transformer.py already ran these (3 seeds)
+HOLDOUT_DIR = "bigger_set_take2"
+REUSE_HOLDOUT = {"full": HOLDOUT_DIR + "/transformer"}
+
+
+def reuse(args):
+    return REUSE_HOLDOUT if args.holdout else REUSE
+
+
+def splits_of(args):
+    """(main split, second split) of the table: owner + temporal, or the holdout test + backtest."""
+    return ("test", "backtest") if args.holdout else ("owner", "temporal")
 LADDER = ["readme", "readme_meta", "names_manif", "plus_scanners", "full"]
 
 
 def where(name, args):
     """Result folder of a run: the train_transformer.py folder for reused runs, else ablation/<name> (or --out-dir)."""
-    return run_dir(name, args.out_dir if (args.quick or name not in REUSE) else None)
+    return run_dir(name, args.out_dir if (args.quick or name not in reuse(args)) else None, args)
 
 
-def run_dir(name, out_dir):
-    if name in REUSE and out_dir is None:
-        return Path(paths.code_result(REUSE[name]))
-    return Path(out_dir or paths.code_result("ablation")) / name
+def base_dir(args):
+    return Path(args.out_dir or paths.code_result(HOLDOUT_DIR + "/ablation" if args.holdout else "ablation"))
+
+
+def run_dir(name, out_dir, args):
+    if name in reuse(args) and out_dir is None:
+        return Path(paths.code_result(reuse(args)[name]))
+    return Path(out_dir) / name if out_dir else base_dir(args) / name
 
 
 def run(args):
@@ -80,7 +101,7 @@ def run(args):
         if name not in names:
             continue
         d = where(name, args)
-        if name in REUSE and not args.quick and (d / "overall.csv").exists():
+        if name in reuse(args) and not args.quick and (d / "overall.csv").exists():
             print(f"[{name}] reusing {d}")
             continue
         if (d / "overall.csv").exists() and not args.force:
@@ -88,6 +109,8 @@ def run(args):
             continue
         cmd = [_sys.executable, str(TRAIN_SCRIPT), "--out-dir", str(d), "--seeds", "1" if args.quick else "3",
                "--quiet"] + extra
+        if args.holdout:
+            cmd += ["--splits", "holdout"]
         if args.quick:
             cmd += ["--max-folds", "1", "--epochs", "2", "--no-ci"]
         print(f"[{name}] {label}\n   {' '.join(cmd[1:])}", flush=True)
@@ -103,11 +126,14 @@ def core_auc(df):
     return np.nanmean([B._auc(df[f"y_{t}"].values, df[f"s_{t}"].values, roc_auc_score) for t in B.CORE])
 
 
-def wide_oof(d):
+def wide_oof(d, split=None):
+    """Scores per (repository, cutoff_commit); split="test"/"backtest" keeps that holdout split only."""
     f = d / "oof.csv.gz"
     if not f.exists():
         return None
     o = pd.read_csv(f)
+    if split is not None and "split" in o:
+        o = o[o.split == split]
     w = o.pivot_table(index=["repository", "cutoff_commit"], columns="target", values=["y", "score"])
     w.columns = [("y_" if a == "y" else "s_") + b for a, b in w.columns]
     return w
@@ -129,7 +155,10 @@ def paired_diff(a, b, n_boot=1000, seed=0):
 
 
 def summary(args):
-    rows, full_oof = [], wide_oof(run_dir("full", None))
+    s1, s2 = splits_of(args)
+    rows = []
+    full_d = run_dir("full", None, args)
+    full_oof = {sp: wide_oof(full_d, sp if args.holdout else None) for sp in ((s1, s2) if args.holdout else (s1,))}
     for name, label, _ in RUNS:
         d = where(name, args)
         f = d / "overall.csv"
@@ -137,25 +166,30 @@ def summary(args):
             continue
         o = pd.read_csv(f)
         get = lambda sp, m: o[(o.split == sp) & (o.metric == m)]  # noqa: E731
-        core = get("owner", "core_macro_roc_auc")
+        core = get(s1, "core_macro_roc_auc")
         r = {"run": name, "features": label, "ladder_step": LADDER.index(name) + 1 if name in LADDER else "",
              "core_auc": core.value.iloc[0] if len(core) else np.nan,
              "core_ci_low": core.ci_low.iloc[0] if len(core) else np.nan,
              "core_ci_high": core.ci_high.iloc[0] if len(core) else np.nan}
         for m, col in [("adopt_roc_auc", "adoption_auc"), ("mrr", "mrr"), ("hit@3", "hit@3")]:
-            x = get("owner", m)
+            x = get(s1, m)
             r[col] = x.value.iloc[0] if len(x) else np.nan
-        t = get("temporal", "core_macro_roc_auc")
+        t = get(s2, "core_macro_roc_auc")
         r["temporal_core_auc"] = t.value.iloc[0] if len(t) else np.nan
-        w = wide_oof(d)
-        if name not in ("full", "no_early") and w is not None and full_oof is not None and not args.quick:
-            r["diff_vs_full"], r["diff_ci_low"], r["diff_ci_high"] = paired_diff(w, full_oof)
+        if args.holdout:
+            r["temporal_ci_low"] = t.ci_low.iloc[0] if len(t) else np.nan
+            r["temporal_ci_high"] = t.ci_high.iloc[0] if len(t) else np.nan
+        if name not in ("full", "no_early") and not args.quick:
+            for sp, suf in ((s1, ""), (s2, "_2")) if args.holdout else ((s1, ""),):
+                w, f0 = wide_oof(d, sp if args.holdout else None), full_oof.get(sp if args.holdout else s1)
+                if w is not None and f0 is not None:
+                    r["diff_vs_full" + suf], r["diff_ci_low" + suf], r["diff_ci_high" + suf] = paired_diff(w, f0)
         rows.append(r)
     if not rows:
         print("no results yet")
         return
     df = pd.DataFrame(rows)
-    out = Path(args.out_dir or paths.code_result("ablation"))
+    out = base_dir(args)
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "ablation_summary.csv", index=False)
 
@@ -165,12 +199,23 @@ def summary(args):
         s = f"{v:+.3f}" if sign else f"{v:.3f}"
         return s + (f" [{lo:+.3f}, {hi:+.3f}]" if sign else f" [{lo:.3f}, {hi:.3f}]") if lo is not None and pd.notna(lo) else s
 
-    lines = ["| Step | Features | Core AUC (owner) | vs full model | Adoption AUC | MRR | Hit@3 | Core AUC (temporal) |",
-             "|---|---|---|---|---|---|---|---|"]
-    for r in df.to_dict("records"):
-        lines.append(f"| {r['ladder_step']} | {r['features']} | {fmt(r['core_auc'], r['core_ci_low'], r['core_ci_high'])} | "
-                     f"{fmt(r.get('diff_vs_full', np.nan), r.get('diff_ci_low'), r.get('diff_ci_high'), sign=True)} | "
-                     f"{fmt(r['adoption_auc'])} | {fmt(r['mrr'])} | {fmt(r['hit@3'])} | {fmt(r['temporal_core_auc'])} |")
+    if args.holdout:
+        lines = ["| Step | Features | Core AUC (test) | vs full (test) | Core AUC (backtest) | vs full (backtest) "
+                 "| Adoption AUC (test) | MRR (test) | Hit@3 (test) |",
+                 "|---|---|---|---|---|---|---|---|---|"]
+        for r in df.to_dict("records"):
+            lines.append(f"| {r['ladder_step']} | {r['features']} | {fmt(r['core_auc'], r['core_ci_low'], r['core_ci_high'])} | "
+                         f"{fmt(r.get('diff_vs_full', np.nan), r.get('diff_ci_low'), r.get('diff_ci_high'), sign=True)} | "
+                         f"{fmt(r['temporal_core_auc'], r.get('temporal_ci_low'), r.get('temporal_ci_high'))} | "
+                         f"{fmt(r.get('diff_vs_full_2', np.nan), r.get('diff_ci_low_2'), r.get('diff_ci_high_2'), sign=True)} | "
+                         f"{fmt(r['adoption_auc'])} | {fmt(r['mrr'])} | {fmt(r['hit@3'])} |")
+    else:
+        lines = ["| Step | Features | Core AUC (owner) | vs full model | Adoption AUC | MRR | Hit@3 | Core AUC (temporal) |",
+                 "|---|---|---|---|---|---|---|---|"]
+        for r in df.to_dict("records"):
+            lines.append(f"| {r['ladder_step']} | {r['features']} | {fmt(r['core_auc'], r['core_ci_low'], r['core_ci_high'])} | "
+                         f"{fmt(r.get('diff_vs_full', np.nan), r.get('diff_ci_low'), r.get('diff_ci_high'), sign=True)} | "
+                         f"{fmt(r['adoption_auc'])} | {fmt(r['mrr'])} | {fmt(r['hit@3'])} | {fmt(r['temporal_core_auc'])} |")
     (out / "ablation_summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(f"\nwrote {out / 'ablation_summary.csv'} and .md")
@@ -183,6 +228,8 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--quick", action="store_true", help="1 fold, 2 epochs, 1 seed: smoke test")
     ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--holdout", action="store_true",
+                    help="full-sample 70/20/10 split (test + backtest); results in bigger_set_take2/ablation/")
     args = ap.parse_args()
     if args.quick and not args.out_dir:
         raise SystemExit("--quick needs --out-dir (so test numbers never land in results/)")

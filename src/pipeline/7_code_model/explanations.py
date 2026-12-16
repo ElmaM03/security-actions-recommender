@@ -29,7 +29,12 @@ Output (results/code_model/explanations/):
   kind_importance.csv     per category: mean drop when all files of one kind are removed
   per_repo.csv.gz         per (snapshot, target): agreement, drops, Spearman (for later analysis)
 
+Holdout mode (--holdout): the full-sample 70/20/10 design of train_transformer.py --splits holdout. One model is
+trained on the shared training rows (the same seed as that run's first model) and explains every test and backtest
+snapshot; the "fold" column then says test or backtest. Output: results/code_model/bigger_set_take2/explanations/.
+
 Run:  python src/pipeline/7_code_model/explanations.py --max-folds 1 --limit 30      # quick test
+      python src/pipeline/7_code_model/explanations.py --holdout                     # full sample (~1-1.5 h)
       python src/pipeline/7_code_model/explanations.py                               # all 5 folds (~25 min)
 """
 import sys as _sys
@@ -152,7 +157,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--labels", default=paths.REPO_CATEGORY_MATRIX_SETFIT)
     ap.add_argument("--emb-dir", default=None)
-    ap.add_argument("--out-dir", default=paths.code_result("explanations"))
+    ap.add_argument("--out-dir", default=None,
+                    help="default results/code_model/explanations/ (bigger_set_take2/explanations/ with --holdout)")
+    ap.add_argument("--holdout", action="store_true",
+                    help="full-sample 70/20/10 split: explain the holdout test and backtest snapshots")
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--max-folds", type=int, default=None)
     ap.add_argument("--limit", type=int, default=None, help="explain only the first N test repos per fold")
@@ -177,7 +185,8 @@ def main():
     device = args.device or ("cuda" if torch.cuda.is_available() else
                              "mps" if torch.backends.mps.is_available() else "cpu")
     emb_dir = args.emb_dir or code_embed.out_dir_for("codet5p", 256)
-    out_dir = Path(args.out_dir)
+    out_dir = Path(args.out_dir or paths.code_result("bigger_set_take2/explanations" if args.holdout
+                                                      else "explanations"))
     out_dir.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
 
@@ -205,21 +214,33 @@ def main():
     detail = findings_detail(mkeys)
     print(f"{len(main_idx):,} snapshots ready; device {device}")
 
-    sgk = StratifiedGroupKFold(n_splits=args.folds, shuffle=True, random_state=B.SEED)
-    folds = [(main_idx[a], main_idx[b]) for a, b in sgk.split(main_idx, Y[main_idx, 0], own[main_idx])]
-    folds = folds[:args.max_folds] if args.max_folds else folds
+    if args.holdout:
+        date = pd.to_datetime(cs.snapshot_date, utc=True)
+        date_num = (date.dt.year + date.dt.dayofyear / 366).values.astype(float)
+        hs, _ = B.holdout_splits(main_idx, Y, own, date_num)
+        folds = [(s, *hs[s][0]) for s in B.HOLDOUT_SPLITS]           # (name, train, test): same training rows
+    else:
+        sgk = StratifiedGroupKFold(n_splits=args.folds, shuffle=True, random_state=B.SEED)
+        folds = [(f, main_idx[a], main_idx[b])
+                 for f, (a, b) in enumerate(sgk.split(main_idx, Y[main_idx, 0], own[main_idx]), 1)]
+        folds = folds[:args.max_folds] if args.max_folds else folds
 
     H = len(B.HEADS)
     per_rows, kind_rows = [], []
     rng = np.random.default_rng(B.SEED)
     fexp = gzip.open(out_dir / "explanations.jsonl.gz", "wt")
-    for f, (tr, te) in enumerate(folds, 1):
+    trained = {}
+    for f, tr, te in folds:
         t0 = time.time()
         mu, sd = np.nanmean(X[tr], 0), np.nanstd(X[tr], 0)
         tab = np.nan_to_num((X - mu) / np.where(sd > 0, sd, 1)).astype(np.float32)
         ctx = {"Y": Y, "data": data, "tab": tab, "own": own, "intent": np.full(len(cs), -1), "n_intent": 0}
-        model = T.train_one(ctx, tr, B.SEED + 100 * f, args, device, lambda s: None).to(args.explain_device)
-        print(f"[fold {f}/{len(folds)}] trained in {time.time() - t0:.0f}s; explaining "
+        key = hash(tr.tobytes())                 # holdout: test and backtest share one model
+        if key not in trained:
+            seed = B.SEED + 100 * (1 if args.holdout else f)
+            trained[key] = T.train_one(ctx, tr, seed, args, device, lambda s: None).to(args.explain_device)
+        model = trained[key]
+        print(f"[fold {f}/{len(folds)}] model ready after {time.time() - t0:.0f}s; explaining "
               f"{min(len(te), args.limit or len(te)):,} repos", flush=True)
         te = te[:args.limit] if args.limit else te
         t1 = time.time()
@@ -293,6 +314,14 @@ def main():
     multi = multi.assign(att_beats_random=(multi.drop_top10_att > multi.drop_top10_random).astype(float))
     faith["att_beats_random"] = multi.groupby("target").att_beats_random.mean().reindex(B.TARGETS)
     faith.to_csv(out_dir / "faithfulness.csv")
+    if args.holdout:                          # the same table per split (test, backtest)
+        bys = multi.groupby(["fold", "target"]).agg(
+            n=("top1_agree", "size"), top1_agree=("top1_agree", "mean"), chance=("chance", "mean"),
+            drop_top_att=("drop_top_att", "mean"), drop_random=("drop_random", "mean"),
+            drop_top_loo=("drop_top_loo", "mean"), spearman=("spearman", "median"),
+            drop_top10_att=("drop_top10_att", "mean"), drop_top10_random=("drop_top10_random", "mean"),
+            tab_drop=("tab_drop", "mean"), att_beats_random=("att_beats_random", "mean"))
+        bys.to_csv(out_dir / "faithfulness_by_split.csv")
     kr = pd.DataFrame(kind_rows)
     # which kinds of files matter for repos that really adopted each category: mean drop when all
     # files of that kind are removed (only repos that have such files; kinds seen in >= 10 repos)

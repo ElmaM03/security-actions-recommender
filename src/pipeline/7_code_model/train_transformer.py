@@ -39,6 +39,9 @@ Output (results/code_model/transformer[_<tag>]/):
 
 Run:  python src/pipeline/7_code_model/train_transformer.py --max-folds 1 --epochs 3     # quick test
       python src/pipeline/7_code_model/train_transformer.py --with-deps --seeds 3   # -> transformer_with_deps/
+      python src/pipeline/7_code_model/train_transformer.py --with-deps --splits holdout --seeds 3
+          # -> bigger_set_take2/transformer_with_deps/ (+ vs_cardoen_only.csv against bigger_set_take2/transformer/;
+          #    dependents dated in the backtest period are left out of training, as in baselines.py)
       python src/pipeline/7_code_model/train_transformer.py --compare-only   # redo vs_baselines.csv from the
                                                                                 # saved oof.csv.gz, no training
       python src/pipeline/7_code_model/train_transformer.py                              # owner + temporal
@@ -116,12 +119,66 @@ def paired_vs_baselines(oof_t, n_boot=300, split=None):
     return pd.DataFrame(rows)
 
 
-def paired_vs_cardoen_only(oof_new, n_boot=300):
-    """This run minus the Cardoen-only transformer, same repositories: adoption, core macro and every target."""
-    f = Path(paths.code_result("transformer")) / "oof.csv.gz"
+def learning_curve(args, hs, cs, X, Y, data, own, intent, n_intent, device, log):
+    """The transformer on baselines.py's learning-curve subsets (same owners per size and repeat), each
+    scored on the same holdout test and backtest rows. The full-size point reuses the saved holdout run
+    (bigger_set_take2/transformer/oof.csv.gz) when it exists, so it is not trained twice."""
+    lc_dir = Path(paths.code_result(HOLDOUT_DIR + "/learning_curve"))
+    lc_dir.mkdir(parents=True, exist_ok=True)
+    tr, te = hs["test"][0]
+    bt = hs["backtest"][0][1]
+    both = np.concatenate([te, bt])
+    pop = Y[tr, 1:].mean(0)
+    saved = Path(paths.code_result(HOLDOUT_DIR + "/transformer")) / "oof.csv.gz"
+    rows, t0 = [], time.time()
+    for size, r, sub in B.lc_subsets(tr, own, [int(x) for x in args.lc_sizes.split(",")], args.lc_repeats):
+        if len(sub) == len(tr) and saved.exists():
+            o = pd.read_csv(saved, dtype={"cutoff_commit": str})
+            o = o.pivot_table(index=["repository", "cutoff_commit"], columns="target", values="score")
+            keys = pd.MultiIndex.from_arrays([cs.repository.values[both], cs.cutoff_commit.values[both]])
+            S = o.reindex(keys)[B.TARGETS].values
+            print(f"  size {size:,}: reusing the saved full holdout run ({saved})")
+        else:
+            mu, sd = np.nanmean(X[sub], 0), np.nanstd(X[sub], 0)
+            tab = None if args.no_tab else np.nan_to_num((X - mu) / np.where(sd > 0, sd, 1)).astype(np.float32)
+            ctx = {"Y": Y, "data": data, "tab": tab, "own": own, "intent": intent, "n_intent": n_intent}
+            S = 0
+            for s in range(args.seeds):     # same seeds as the holdout run (fold 1)
+                log(f"  size {size:,} repeat {r + 1}  seed {s + 1}/{args.seeds}  (train {len(sub):,})")
+                model = train_one(ctx, sub, B.SEED + 100 + s, args, device, log)
+                S = S + predict(model, both, ctx, device)[0] / args.seeds
+        for split, idx, yt in (("test", slice(0, len(te)), Y[te]), ("backtest", slice(len(te), None), Y[bt])):
+            rows += B.lc_rows(S[idx], yt, pop, {"size": size, "repeat": r, "n_train": len(sub),
+                                               "n_adopters": int(Y[sub, 0].sum()), "split": split,
+                                               "model": "transformer"})
+        lc = pd.DataFrame(rows)
+        lc.to_csv(lc_dir / "learning_curve_transformer.csv", index=False)     # after every point: resumable view
+        print(f"  size {size:,} repeat {r + 1} done: core AUC test "
+              f"{lc[(lc.split == 'test') & (lc.metric == 'core_macro_roc_auc')].value.iloc[-1]:.3f}  "
+              f"({(time.time() - t0) / 60:.0f} min)", flush=True)
+    base = lc_dir / "learning_curve.csv"
+    allc = pd.concat([pd.read_csv(base), lc]) if base.exists() else lc
+    models = [m for m in ["transformer", "gbm_all", "gbm_tab", "lr_all", "gbm_meta", "gbm_meta_snap"]
+              if m in set(allc.model)]
+    B.print_learning_curve(allc, models)
+    B.plot_learning_curve(allc, lc_dir / "learning_curve_all.png", models)
+    if not base.exists():
+        print("(baselines.py --learning-curve has not been run yet: the plot shows the transformer only)")
+    print(f"\nDone in {(time.time() - t0) / 60:.1f} min -> {lc_dir}")
+
+
+def paired_vs_cardoen_only(oof_new, n_boot=300, split=None):
+    """This run minus the Cardoen-only transformer, same repositories: adoption, core macro and every target.
+    split=None: the owner-CV run (results/code_model/transformer/); split="test"/"backtest": the holdout run
+    (results/code_model/bigger_set_take2/transformer/), that split only."""
+    f = Path(paths.code_result("transformer" if split is None else HOLDOUT_DIR + "/transformer")) / "oof.csv.gz"
     if not f.exists():
         return pd.DataFrame()
-    old = pd.read_csv(f, dtype={"cutoff_commit": str}).set_index(["repository", "cutoff_commit", "target"])
+    old = pd.read_csv(f, dtype={"cutoff_commit": str})
+    if split is not None:
+        old = old[old.split == split]
+        oof_new = oof_new[oof_new.split == split]
+    old = old.set_index(["repository", "cutoff_commit", "target"])
     new = oof_new.set_index(["repository", "cutoff_commit", "target"])
     w = new[["y", "score"]].rename(columns={"score": "new"}).join(old[["score"]].rename(columns={"score": "old"}),
                                                                    how="inner").reset_index()
@@ -197,13 +254,25 @@ def main():
     ap.add_argument("--compare-only", action="store_true",
                     help="only redo vs_baselines.csv from this output folder's oof.csv.gz (after re-running baselines.py)")
     ap.add_argument("--quiet", action="store_true", help="don't print every epoch")
+    ap.add_argument("--learning-curve", action="store_true",
+                    help="holdout split only: train on the same owner-grouped subsets as baselines.py "
+                         "--learning-curve and score each on the same test and backtest rows; writes "
+                         "results/code_model/bigger_set_take2/learning_curve/learning_curve_transformer.csv "
+                         "and learning_curve_all.png (with the baselines, if their curve exists)")
+    ap.add_argument("--lc-sizes", default=B.LC_SIZES, help="training sizes (rows); the full set is always added")
+    ap.add_argument("--lc-repeats", type=int, default=3, help="random subsets per size (the full size runs once)")
     args = ap.parse_args()
 
     device = args.device or ("cuda" if torch.cuda.is_available() else
                              "mps" if torch.backends.mps.is_available() else "cpu")
     emb_dir = args.emb_dir or code_embed.out_dir_for("codet5p", 256)
     if args.with_deps and not args.tag and not args.out_dir:
-        args.tag = "with_deps"                 # never overwrite the Cardoen-only results
+        if "holdout" in args.splits:           # full-sample run: next to the Cardoen-only holdout run
+            args.out_dir = paths.code_result(HOLDOUT_DIR + "/transformer_with_deps")
+        else:
+            args.tag = "with_deps"             # never overwrite the Cardoen-only results
+    if args.learning_curve:
+        args.splits = "holdout"
     if "holdout" in args.splits and not args.tag and not args.out_dir:
         # full-sample 70/20/10 run: its own folder, never overwriting the owner-CV results
         args.out_dir = paths.code_result(HOLDOUT_DIR + "/transformer")
@@ -297,6 +366,7 @@ def main():
         splits["temporal"] = [(tr, te)]
     if "holdout" in wanted:
         hs, thr = B.holdout_splits(main_idx, Y, own, date_num)
+        bt_start = date_num[hs["backtest"][0][1]].min()     # --with-deps: no dependent from the backtest period
         splits.update(hs)
         tr, te = hs["test"][0]
         bt = hs["backtest"][0][1]
@@ -312,6 +382,10 @@ def main():
         weights[dep_idx, 1:] = cs.date_weight.fillna(1.0).values[dep_idx, None]
         print(f"--with-deps: {len(dep_idx):,} dependents available for training (category heads only); "
               f"category positives among them: {dict(zip(B.HEADS, Y[dep_idx, 1:].sum(0).astype(int)))}")
+
+    if args.learning_curve:
+        learning_curve(args, hs, cs, X, Y, data, own, intent, len(classes), device, log)
+        return
 
     rows_all, rows_cat, oof_rows, top_rows = [], [], [], []
     trained = {}                               # (training rows, seed) -> model, see the holdout splits
@@ -331,6 +405,8 @@ def main():
                 extra = dep_idx[~np.isin(own[dep_idx], own[te])]
                 if split == "temporal":
                     extra = extra[date_num[extra] < date_num[te].min()]
+                elif split in B.HOLDOUT_SPLITS:        # the Cardoen training rows all predate the backtest
+                    extra = extra[date_num[extra] < bt_start]
                 ctx.update(extra=extra, weights=weights)
                 log(f"  [{split}] fold {f}: + {len(extra):,} dependents in training")
             probs, att = 0, None
@@ -407,6 +483,15 @@ def main():
             vs.to_csv(out_dir / "vs_baselines.csv", index=False)
             print("\n== transformer minus baseline (holdout splits, same repos; 95% CI)")
             print(vs.round(3).to_string(index=False))
+        if args.with_deps:
+            vc = [paired_vs_cardoen_only(oof, split=s).assign(split=s) for s in B.HOLDOUT_SPLITS if s in splits]
+            vc = pd.concat([v for v in vc if "target" in v]) if any("target" in v for v in vc) else pd.DataFrame()
+            if len(vc):
+                vc.to_csv(out_dir / "vs_cardoen_only.csv", index=False)
+                print("\n== with dependents minus Cardoen only (holdout splits, same repos; ROC-AUC, 95% CI)")
+                print(vc.round(3).to_string(index=False))
+            else:
+                print("\n(no Cardoen-only holdout run in bigger_set_take2/transformer/: vs_cardoen_only.csv skipped)")
     elif "owner" in splits and not args.max_folds:
         oof = pd.concat(oof_rows)
         oof.to_csv(out_dir / "oof.csv.gz", index=False)

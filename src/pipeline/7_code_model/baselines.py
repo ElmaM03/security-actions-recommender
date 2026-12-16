@@ -42,7 +42,9 @@ Splits (no owner is ever in both train and test)
   temporal  newest 20% of snapshots = test, older = train (test owners removed from train)
 Settings
   main            train on Cardoen rows only
-  main+deps       also train on the date-matched dependents (use_ablation, weighted by date_weight);
+  main+deps       also train on the date-matched dependents (use_ablation, weighted by date_weight), for the
+                  category targets only: they are all adopters, so the adoption target stays Cardoen-only
+                  (as in train_transformer.py --with-deps); none dated in the backtest/temporal test period;
                   evaluation is always on Cardoen rows only, so both settings are comparable
 
 Metrics
@@ -60,6 +62,9 @@ Output (results/code_model/baselines/):
 
 Run:  python src/pipeline/7_code_model/baselines.py                 # everything (~10-20 min on a laptop)
       python src/pipeline/7_code_model/baselines.py --quick         # owner split, main setting only
+      python src/pipeline/7_code_model/baselines.py --learning-curve
+          # GBM/LR trained on 1,000 / 2,782 / 5,000 / 10,000 / all training rows (3 random owner-grouped
+          # subsets each), all scored on the same holdout test and backtest rows
 """
 import sys as _sys
 from pathlib import Path as _Path
@@ -84,9 +89,10 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from code_features import (CORE, HEADS, HOLDOUT_SPLITS, KINDS, LOW, RULE_TOOL, SEED, TARGETS,  # noqa: E402,F401
-                           _auc, bootstrap, build_features, detector_features, holdout_splits, load_pooled, load_rows,
-                           overall, owner, ranking, structure_features, tab_matrix)
+from code_features import (CORE, HEADS, HOLDOUT_SPLITS, KINDS, LC_SIZES, LOW, RULE_TOOL, SEED,  # noqa: E402,F401
+                           TARGETS, _auc, bootstrap, build_features, detector_features, holdout_splits,
+                           lc_rows, lc_subsets, load_pooled, load_rows, overall, owner, plot_learning_curve,
+                           print_learning_curve, ranking, structure_features, tab_matrix)
 
 MODELS = ["popularity", "date_only", "rules", "likeness_train", "likeness_ref",
           "lr_emb", "gbm_tab", "gbm_emb", "gbm_all", "lr_all", "gbm_meta", "gbm_meta_snap"]
@@ -176,25 +182,35 @@ def run_fold(ctx, tr, te):
     E, X, Y, W, raw, cs, dim = ctx["E"], ctx["X"], ctx["Y"], ctx["W"], ctx["raw"], ctx["cs"], ctx["dim"]
     ref = ctx["ref_idx"]
     own = cs.owner.values
+    want = set(ctx.get("models") or MODELS)            # learning curve: only the learned models
     out = {m: np.zeros((len(te), len(TARGETS))) for m in MODELS}
 
+    tra = adopt_rows(ctx, tr)
     pop = np.array([np.average(Y[tr, 1 + j], weights=W[tr]) for j in range(len(HEADS))])
-    pop_adopt = np.average(Y[tr, 0], weights=W[tr])
+    pop_adopt = np.average(Y[tra, 0], weights=W[tra])
     out["popularity"][:, 0] = pop_adopt
     out["popularity"][:, 1:] = pop
 
+    if not want & {"likeness_train", "likeness_ref", "rules"}:
+        return _learned(ctx, tr, te, out, want)
     Ea = E[:, :dim]                                     # mean of all files: used for likeness
     so_tr = own[te][:, None] == own[tr][None, :]
     so_ref = own[te][:, None] == own[ref][None, :]
-    ad = Y[tr, 0] == 1
-    out["likeness_train"][:, 0] = likeness(Ea[te], Ea[tr], ad, so_tr) - likeness(Ea[te], Ea[tr], ~ad, so_tr)
+    ad = Y[tra, 0] == 1
+    so_tra = own[te][:, None] == own[tra][None, :]
+    out["likeness_train"][:, 0] = likeness(Ea[te], Ea[tra], ad, so_tra) - likeness(Ea[te], Ea[tra], ~ad, so_tra)
     for j in range(len(HEADS)):
         out["likeness_train"][:, 1 + j] = likeness(Ea[te], Ea[tr], Y[tr, 1 + j] == 1, so_tr)
         out["likeness_ref"][:, 1 + j] = likeness(Ea[te], Ea[ref], Y[ref, 1 + j] == 1, so_ref)
     out["likeness_ref"][:, 0] = out["likeness_ref"][:, 1:].max(1)
     out["rules"][:, 1:] = rule_scores(raw.iloc[te], pop)
     out["rules"][:, 0] = out["rules"][:, 1:].max(1)
+    return _learned(ctx, tr, te, out, want)
 
+
+def _learned(ctx, tr, te, out, want):
+    """The fitted models (date_only, lr_*, gbm_*) of run_fold, restricted to `want`."""
+    E, X, Y, W = ctx["E"], ctx["X"], ctx["Y"], ctx["W"]
     pca = PCA(64, random_state=SEED).fit(E[tr])
     Ep = pca.transform(E)
     date = ctx["date"][:, None]
@@ -203,9 +219,47 @@ def run_fold(ctx, tr, te):
              "lr_all": ("lr", np.hstack([E, X])),
              "gbm_meta": ("gbm", ctx["M"]), "gbm_meta_snap": ("gbm", ctx["M_snap"])}
     for name, (kind, F) in feats.items():
+        if name not in want:
+            continue
         for j in range(len(TARGETS)):
-            out[name][:, j] = fit_score(kind, F[tr], Y[tr, j], W[tr], F[te])
+            rows = adopt_rows(ctx, tr) if j == 0 else tr
+            out[name][:, j] = fit_score(kind, F[rows], Y[rows, j], W[rows], F[te])
     return out
+
+
+def adopt_rows(ctx, tr):
+    """Training rows for the adoption target: Cardoen rows only. The dependents are all adopters, so they
+    train the category targets only (as in the transformer's --with-deps); in the main setting tr has none."""
+    return tr[ctx["cs"].role.values[tr] != "dep"]
+
+
+# --------------------------------------------------------------------------- learning curve
+LC_MODELS = ["gbm_tab", "gbm_all", "lr_all", "gbm_meta", "gbm_meta_snap"]
+
+
+def learning_curve(ctx, hs, sizes, repeats, out_dir):
+    """Train on owner-grouped random subsets of the holdout training rows; score every subset on the
+    same test and backtest rows. Writes learning_curve.csv (+ .png) and prints the mean per size."""
+    Y, own = ctx["Y"], ctx["cs"].owner.values
+    tr, te = hs["test"][0]
+    bt = hs["backtest"][0][1]
+    both = np.concatenate([te, bt])
+    pop = Y[tr, 1:].mean(0)
+    rows, t0 = [], time.time()
+    for size, r, sub in lc_subsets(tr, own, sizes, repeats):
+        scores = run_fold(ctx, sub, both)
+        for split, idx, yt in (("test", slice(0, len(te)), Y[te]), ("backtest", slice(len(te), None), Y[bt])):
+            for m in LC_MODELS:
+                rows += lc_rows(scores[m][idx], yt, pop, {"size": size, "repeat": r, "n_train": len(sub),
+                                                          "n_adopters": int(Y[sub, 0].sum()),
+                                                          "split": split, "model": m})
+        print(f"  size {size:,} repeat {r + 1}: trained on {len(sub):,} rows "
+              f"({int(Y[sub, 0].sum()):,} adopters)  ({time.time() - t0:.0f}s)", flush=True)
+    lc = pd.DataFrame(rows)
+    lc.to_csv(out_dir / "learning_curve.csv", index=False)
+    print_learning_curve(lc, LC_MODELS)
+    plot_learning_curve(lc, out_dir / "learning_curve.png", LC_MODELS)
+    return lc
 
 
 # --------------------------------------------------------------------------- main
@@ -219,11 +273,22 @@ def main():
                     help="comma list of owner, temporal, holdout (holdout = 70/20/10 train/test/backtest; "
                          "written to results/code_model/bigger_set_take2/baselines/ unless --out-dir is given)")
     ap.add_argument("--quick", action="store_true", help="owner split, main setting only, no CIs")
+    ap.add_argument("--learning-curve", action="store_true",
+                    help="holdout split only: train the learned models on owner-grouped subsets of the training "
+                         "rows (--lc-sizes) and score each on the same test and backtest rows; writes "
+                         "results/code_model/bigger_set_take2/learning_curve/")
+    ap.add_argument("--lc-sizes", default=LC_SIZES,
+                    help="training sizes (rows); the full training set is always added")
+    ap.add_argument("--lc-repeats", type=int, default=3, help="random subsets per size (the full size runs once)")
     ap.add_argument("--no-ci", action="store_true")
     ap.add_argument("--min-main", type=int, default=1000, help="stop if fewer main snapshots have vectors")
     args = ap.parse_args()
     emb_dir = args.emb_dir or code_embed.out_dir_for("codet5p", 256)
-    out_dir = Path(args.out_dir or paths.code_result("bigger_set_take2/baselines" if "holdout" in args.splits else "baselines"))
+    if args.learning_curve:
+        args.splits = "holdout"
+    out_dir = Path(args.out_dir or paths.code_result(
+        "bigger_set_take2/learning_curve" if args.learning_curve else
+        "bigger_set_take2/baselines" if "holdout" in args.splits else "baselines"))
     out_dir.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
 
@@ -238,10 +303,11 @@ def main():
     date_num = (date.dt.year + date.dt.dayofyear / 366).values.astype(float)
     M, M_snap, meta_cols, snap_cols = meta_matrix(cs)
 
-    pd.concat([cs[["repository", "cutoff_commit", "role"]], raw], axis=1).to_csv(out_dir / "features.csv",
-                                                                               index=False)
-    np.savez_compressed(out_dir / "pooled.npz", repository=cs.repository.values,
-                        cutoff_commit=cs.cutoff_commit.values, vectors=E.astype(np.float16))
+    if not args.learning_curve:
+        pd.concat([cs[["repository", "cutoff_commit", "role"]], raw], axis=1).to_csv(out_dir / "features.csv",
+                                                                                   index=False)
+        np.savez_compressed(out_dir / "pooled.npz", repository=cs.repository.values,
+                            cutoff_commit=cs.cutoff_commit.values, vectors=E.astype(np.float16))
 
     main_idx = np.flatnonzero(cs.role == "main")
     dep_idx = np.flatnonzero(cs.role == "dep")
@@ -266,10 +332,16 @@ def main():
         splits["owner"] = [(main_idx[a], main_idx[b]) for a, b in sgk.split(main_idx, Ym[:, 0], own[main_idx])]
     if "holdout" in wanted:
         hs, thr = holdout_splits(main_idx, Y, own, date_num)
+        bt_start = date_num[hs["backtest"][0][1]].min()     # main+deps: no dependent from the backtest period
         splits.update(hs)
         tr, te = hs["test"][0]
         print(f"holdout split: train {len(tr):,}, test {len(te):,}, backtest {len(hs['backtest'][0][1]):,} "
               f"(snapshots from {thr:.2f} on)")
+        if args.learning_curve:
+            ctx["models"] = LC_MODELS
+            learning_curve(ctx, hs, [int(x) for x in args.lc_sizes.split(",")], args.lc_repeats, out_dir)
+            print(f"\nDone in {(time.time() - t_start) / 60:.1f} min -> {out_dir}")
+            return
     if "temporal" in wanted and not args.quick:
         thr = np.quantile(date_num[main_idx], 0.8)
         te = main_idx[date_num[main_idx] >= thr]
@@ -290,6 +362,8 @@ def main():
                     d = dep_idx[~np.isin(own[dep_idx], own[te])]
                     if split == "temporal":
                         d = d[date_num[d] < date_num[te].min()]
+                    elif split in HOLDOUT_SPLITS:      # the Cardoen training rows all predate the backtest
+                        d = d[date_num[d] < bt_start]
                     tr = np.concatenate([tr, d])
                 scores = run_fold(ctx, tr, te)
                 for m in MODELS:

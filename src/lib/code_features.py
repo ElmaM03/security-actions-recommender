@@ -73,6 +73,78 @@ def holdout_splits(main_idx, Y, own, date_num, test_frac=0.2, backtest_frac=0.1,
     return {"test": [(tr, te)], "backtest": [(tr, bt)]}, thr
 
 
+# learning curve (baselines.py and train_transformer.py --learning-curve use the same subsets)
+LC_SIZES = "1000,2782,5000,10000"
+
+
+def owner_subset(tr, own, n, rng):
+    """Whole owners from tr, in random order, until at least n rows (no owner is split)."""
+    owners = rng.permutation(np.unique(own[tr]))
+    by_owner = pd.Series(np.arange(len(tr))).groupby(own[tr]).apply(list)
+    take, total = [], 0
+    for o in owners:
+        if total >= n:
+            break
+        take.extend(by_owner[o])
+        total += len(by_owner[o])
+    return tr[np.sort(take)]
+
+
+def lc_subsets(tr, own, sizes, repeats):
+    """(size, repeat, training rows) for every learning-curve point; the full training set runs once."""
+    full = len(tr)
+    for size in sorted({min(s, full) for s in sizes} | {full}):
+        for r in range(1 if size == full else repeats):
+            yield size, r, (tr if size == full else owner_subset(tr, own, size, np.random.default_rng(SEED + r)))
+
+
+def lc_rows(S, Ytrue, pop, base):
+    """Learning-curve rows (adoption, core macro, ranking and per-category AUC) for one model and split."""
+    res = overall(S, Ytrue, pop)
+    out = [{**base, "metric": k, "value": res[k]} for k in ("adopt_roc_auc", "core_macro_roc_auc", "mrr", "recall@3")]
+    out += [{**base, "metric": f"roc_auc_{t}", "value": _auc(Ytrue[:, j], S[:, j], roc_auc_score)}
+            for j, t in enumerate(TARGETS[1:], 1)]
+    return out
+
+
+def plot_learning_curve(lc, path, models):
+    """Core macro ROC-AUC against training size, test and backtest side by side (mean +- sd over repeats)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+    for ax, split in zip(axes, ("test", "backtest")):
+        t = lc[(lc.split == split) & (lc.metric == "core_macro_roc_auc")]
+        for m in models:
+            g = t[t.model == m].groupby("size").value
+            if len(g.mean()):
+                ax.errorbar(g.mean().index, g.mean().values, yerr=g.std().fillna(0).values, marker="o",
+                            capsize=3, label=m, lw=2.5 if m == "transformer" else 1.5)
+        ax.set_xscale("log")
+        ax.set_title(f"{split}: core macro ROC-AUC")
+        ax.set_xlabel("training repositories (log scale)")
+        ax.grid(alpha=0.3)
+    axes[0].set_ylabel("ROC-AUC")
+    axes[1].legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def print_learning_curve(lc, models):
+    import pandas as pd
+    pd.set_option("display.width", 160)
+    for split in ("test", "backtest"):
+        for metric in ("core_macro_roc_auc", "adopt_roc_auc"):
+            t = lc[(lc.split == split) & (lc.metric == metric)]
+            g = t.groupby(["size", "model"]).value
+            mean, sd = g.mean().unstack(), g.std().unstack()
+            cols = [m for m in models if m in mean.columns]
+            print(f"\n== {split} / {metric}: mean over repeats (sd in brackets)")
+            print(mean[cols].round(3).astype(str).add(" (").add(sd[cols].round(3).fillna(0).astype(str))
+                  .add(")").to_string())
+
+
 def load_rows(args):
     """Main, ablation-dependent and reference rows, each snapshot once, with labels."""
     cs = pd.read_csv(paths.CODE_SAMPLE, dtype={"cutoff_commit": str})

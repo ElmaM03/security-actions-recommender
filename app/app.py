@@ -32,7 +32,7 @@ import paths  # noqa: E402
 from recommender import Recommender, nice  # noqa: E402
 
 EXAMPLES_DIR = Path(paths.ROOT) / "docs" / "examples"
-MIN_SCORE, TOP_K = 0.05, 5
+MIN_SCORE, TOP_K = 0.05, 3   # top three, as in the report (Section VI-A)
 DARK, LIGHT = "#333333", "#c8c8c8"
 
 st.set_page_config(page_title="Security action recommender", layout="centered")

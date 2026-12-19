@@ -1,0 +1,479 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[utf8]{inputenc}
+
+% Remove both macros' uses before submission.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{TODO:} #1}}
+\newcommand{\figplaceholder}[1]{\fbox{\parbox[c][3cm][c]{0.92\columnwidth}{\centering\footnotesize #1}}}
+
+\begin{document}
+
+\title{A Pilot Study of a CI/CD Recommendation Tool for GitHub Security Actions}
+
+\author{\IEEEauthorblockN{Abdul-Wahab Imran}
+\IEEEauthorblockA{\textit{MSc Computer Science Candidate} \\
+\textit{Trent University}\\
+Peterborough, Canada}
+\and
+\IEEEauthorblockN{Elma Mahbub}
+\IEEEauthorblockA{\textit{MSc Computer Science Candidate} \\
+\textit{Trent University}\\
+Peterborough, Canada}
+\and
+\IEEEauthorblockN{Taher Ghaleb}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{Trent University}\\
+Peterborough, Canada}
+}
+
+\maketitle
+
+\begin{abstract}
+GitHub Actions workflows are a target for supply chain attacks, and developers must choose among thousands of Marketplace actions. We study how security actions are used and whether repository context can guide recommendations. Of 28,814 listed dependent records, 84.4\% referenced the action in their workflows (\todo{update after the RQ1 re-run}). We organise actions into 14 security categories (macro Cohen's $\kappa=0.88$) and classify them with a macro F1 of 0.68. Adoption is associated with container artefacts, release activity, cloud deployment and security policies. A file-level Transformer predicts later category adoption with a core macro AUC of 0.776 on a test split and 0.702 on a temporal backtest. Its core AUC is higher than popularity, scanner rules and snapshot-time metadata. It is statistically indistinguishable from gradient boosting on the same inputs, and from the full metadata model on the test split, although it exceeds the full metadata model on the backtest.
+\end{abstract}
+
+\begin{IEEEkeywords}
+GitHub Actions, CI/CD, software supply chain security, recommender systems, mining software repositories
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+GitHub, launched in April 2008, is a cloud-based platform for storing, tracking, and collaborating on software code. Projects live in public or private repositories, where users share codebases, frameworks, curated ``awesome'' lists, profile READMEs, and GitHub Pages sites. Modern software development relies on continuous integration and continuous delivery (CI/CD), the practice of automatically building, testing, and deploying code whenever it changes. GitHub supports this natively through GitHub Actions. Developers define workflows as YAML files in a repository's \texttt{.github/workflows} directory. Each workflow is triggered by events such as a push or pull request and is made up of jobs and steps. Steps can run shell commands or call actions, which are reusable automation components such as checking out code, setting up a language runtime, or scanning for vulnerabilities. GitHub Actions was introduced in beta in 2018 and became generally available in November 2019. It is now one of the most widely used CI/CD platforms on GitHub.
+
+The same convenience makes workflows an attractive target for supply chain attacks. Risks include excessive token permissions, script injection, leaked secrets, and third-party actions that are not pinned to a fixed version. The 2025 compromise of \texttt{tj-actions/changed-files} is a well-known example. To help developers defend against these risks, the GitHub Marketplace lists Actions and Apps, many of them free and some paid or tied to a vendor account. Its Security category collects tools for code scanning, dependency and vulnerability checks, secret detection, and workflow hardening, such as CodeQL, Dependency Review, Trivy, Gitleaks, and OpenSSF Scorecard. Developers must choose among thousands of listed actions, and many repositories use none, which motivates recommending security actions based on what a repository is and how it is built.
+
+In this paper, we build and evaluate a context-aware recommender for GitHub security actions. Given a public repository, the tool suggests the security action categories the repository is missing, an action within each category, and supporting evidence for each. It does not execute repository code.
+
+We address four research questions:
+\begin{itemize}
+\item \textbf{RQ1:} To what extent are security-related GitHub Actions adopted and actively used across public GitHub repositories?
+\item \textbf{RQ2:} What kinds of security actions exist on the GitHub Marketplace, and how accurately can automated classifiers group them into categories from their documentation, compared with a keyword-rule baseline?
+\item \textbf{RQ3:} Which repository characteristics are associated with the adoption of each category of security action?
+\item \textbf{RQ4:} How accurately can a code-based model predict the categories a repository later adopts, compared with popularity, rule, similarity and metadata-based baselines?
+\end{itemize}
+
+% =====================================================================
+\section{Related Work}
+
+\subsection{Security Practices and Vulnerability Detection in GitHub Actions}
+Existing research on GitHub Actions security has focused mainly on vulnerability detection, security practice adoption, and workflow remediation. Chembakottu and Robillard~\cite{chembakottu2026} found that default security configurations frequently generate alerts with limited actionable remediation guidance. Ma et al.~\cite{ma2026} showed that workflow vulnerabilities can persist across release branches even when fixes are applied elsewhere, and proposed WorkflowBP to automate security-fix backporting. Fares et al.~\cite{fares2026} evaluated nine security scanners and found that no single tool covers the common GitHub Actions vulnerabilities.
+
+Beyond detection, Kubo et al.~\cite{kubo2026} studied security practice adoption across 338,812 public repositories. They identified limited developer awareness, misconceptions about applicability, and maintenance costs as the main barriers. Together, these studies show why improving security practices in workflows matters. However, they focus on detecting vulnerabilities and on whether practices are adopted, not on which security Actions suit an individual repository.
+
+\subsection{Third-Party Library Recommendation and Popularity Bias}
+Recommender systems have been widely used to suggest third-party libraries from project information. Nguyen et al.~\cite{crossrec} introduced CrossRec, which applies collaborative filtering to existing project dependencies. He et al.~\cite{libseek} proposed LibSeek, which uses matrix factorization with adaptive weighting to improve accuracy and diversity. Li et al.~\cite{grec} introduced GRec, which models relationships between apps and libraries with graph neural networks, and Li et al.~\cite{pyrec} proposed PyRec, which adds contextual information through a project-library knowledge graph. These approaches show that project characteristics and existing dependencies can support recommendation, but methods that rely heavily on historical interactions may work less well for repositories with little adoption history.
+
+A further challenge is popularity bias, where frequently adopted tools dominate the results. Nguyen et al.~\cite{nguyen2023bias} found popularity bias across several library recommenders and studied re-ranking strategies to improve diversity. Di Sipio et al.~\cite{disipio2025} explored large language models and popularity-aware mechanisms to improve diversity and novelty. Both reported improvements, but popularity bias and limited recall remained open problems. This suggests that recommendations should reflect repository-specific suitability rather than overall tool popularity alone, a concern we revisit in RQ4, where a popularity baseline is strong on rank-based metrics.
+
+\subsection{GitHub Action Recommendation and Repository Classification}
+Research within the GitHub ecosystem has addressed Action recommendation and repository classification. Huang and Lin~\cite{cigar} introduced CIGAR, which uses contrastive learning on workflow-step descriptions to recommend Actions. It outperformed the GitHub Marketplace search baseline, but it targets individual workflow steps rather than broader repository characteristics or security needs. Huang et al.~\cite{flowstep} later introduced FLOWSTEP, which combines contrastive learning with large language models to predict the next step in a workflow.
+
+Other work classifies Actions and recommends repository topics. Nguyen et al.~\cite{gavel} proposed Gavel, a transformer-based approach that categorizes Actions from their README files with few-shot learning. It improved on existing baselines, but less frequent categories, including Security, remained difficult. Di Sipio et al.~\cite{mnb} used a Multinomial Na\"{\i}ve Bayes network to recommend topics from READMEs and source code. Di Rocco et al.~\cite{hybridrec} introduced HybridRec, which combines classification, collaborative filtering, and rule-based preprocessing to handle imbalanced topic distributions. Dang et al.~\cite{legion} proposed LEGION, which uses pre-trained language models and a distribution-balanced loss for topic recommendation. These studies show the promise of machine learning for GitHub-related recommendation, but they address general Action recommendation, workflow prediction, or repository classification rather than security-specific recommendations for individual repositories.
+
+\subsection{Research Gap and Contribution}
+Prior work has established methods for detecting workflow vulnerabilities, recommending third-party libraries, and classifying Actions and repositories. A gap remains in recommending security Actions based on the characteristics of an individual repository. Existing Action recommenders rely on workflow-step descriptions, and general software recommenders rely on historical interactions, dependencies, or popularity. Neither tells a developer which categories of security Actions are most relevant to a particular repository.
+
+We address this gap in four steps. We measure how security Actions are actually used (RQ1), build a manually labelled taxonomy of 14 security categories and an automated classifier for the Marketplace (RQ2), and identify repository characteristics associated with adopting each category (RQ3). We then evaluate a code-based model that predicts later category adoption from repository information collected before adoption (RQ4). Our approach combines repository-level metrics, security scanner results, and source-code representations. It focuses on repository context rather than workflow descriptions or historical interactions alone.
+
+% =====================================================================
+\section{RQ1: Adoption and Actual Use}\label{sec:rq1}
+
+\textbf{Motivation.} The Marketplace can order actions by popularity, and developers may treat a high dependent count as a sign of quality. A listed dependent, however, does not necessarily use the action today.
+
+\textbf{Approach.} We collected 3,152 actions from the Marketplace Security category (\todo{RQ2 says 3,151; confirm which is correct, or explain the dropped action}) and 103,493 dependent records from their dependency graph pages, capped at 3,000 per action. Only 14 actions reached the cap, but they account for about 42\% of the scanned records, so the most-used actions are heavily truncated and the mix of actions is distorted (Section~\ref{sec:external}). We removed unavailable, forked and archived repositories, duplicates, and repositories with zero stars or fewer than ten commits. This left 28,814 records covering 25,109 repositories (\todo{Fig.~\ref{fig:peraction-count} uses 25,016 scanned repositories; reconcile the 93-repository gap, e.g.\ the 113 unchecked records, and state it here}). For each record, we used the GitHub API to read the \texttt{.yml} and \texttt{.yaml} files in \texttt{.github/workflows} on the default branch and checked for a \texttt{uses:} reference to the listed action.
+
+\textbf{Results.} Of the 28,814 records, 24,330 (84.4\%) used the listed action, 4,371 (15.2\%) did not, and 113 (0.4\%) could not be checked (Fig.~\ref{fig:usage}).
+
+\todo{Provisional. The matcher counts reusable workflows from an action's own repository as not used. Re-run the export and update all RQ1 numbers and figures (abstract, this section, Figs.~\ref{fig:usage} and~\ref{fig:rate}--\ref{fig:peraction-count}, Answer to RQ1, Section~\ref{sec:threats} and the conclusion).}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Stacked bar: 84.4\% used (24,330), 15.2\% not used (4,371), 0.4\% unknown (113). Re-generate after the re-run.}
+\caption{Usage of the listed action among dependents.}
+\label{fig:usage}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Histogram on a log scale; 1,055 actions with at least one dependent, median 4, 14 actions at the 3,000 cap.}
+\caption{Dependents collected per action.}
+\label{fig:dependents}
+\end{figure}
+
+Dependents are unevenly spread. Among the 1,055 actions with at least one collected dependent, the median was 4, and only 14 reached the cap (Fig.~\ref{fig:dependents}). Usage varied between actions. For the 145 actions with at least 20 scanned dependents, the median usage rate was about 90\% (Fig.~\ref{fig:rate}). Ten actions accounted for 43\% of all unused records, so the overall rate is strongly influenced by a few actions (Fig.~\ref{fig:lowest}). Usage differed only modestly across repository characteristics (Fig.~\ref{fig:characteristics}). It was about 91\% for repositories under six months old, compared with about 82\% for those older than four years. Among unused records, 35\% came from repositories with workflows but no security actions, 34\% from repositories calling reusable workflows (including those affected by the matching error), 29\% from repositories using other security actions, and 2\% from repositories with no workflow files (Fig.~\ref{fig:unused}). Among repositories using an action, 50.5\% pinned it to a commit SHA, 44.0\% to a version tag and 5.5\% to a branch (Fig.~\ref{fig:pinning}). Of the 25,016 scanned repositories, 13,313 used exactly one catalogue security action and 1,886 used none (Fig.~\ref{fig:peraction-count}).
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Usage rate per action, for the 145 actions with at least 20 scanned dependents (median about 90\%).}
+\caption{Usage rate per action for actions with at least 20 scanned dependents.}
+\label{fig:rate}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Lowest usage rates (e.g.\ pyre-action 0/69, pysa-action 0/50, gitguardian-shield-action 1/53, osv-scanner 40/878) and most unused records (e.g.\ osv-scanner 838, rust-audit-check 340, attest-sbom 146); top 10 account for 43\%.}
+\caption{Actions with the lowest usage rates and with the most unused records.}
+\label{fig:lowest}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Usage rate by repository characteristic (commits, stars, age, time since last push, main language, owner and cap groups), with 95\% Wilson CIs.}
+\caption{Usage rate by repository characteristic, with 95\% Wilson CIs.}
+\label{fig:characteristics}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Workflows but no security actions 1,516 (35\%); reusable workflows including the action's own, 1,499 (34\%); other security actions 1,264 (29\%); no workflow files 92 (2\%).}
+\caption{Characteristics of the 4,371 dependents that do not use the action.}
+\label{fig:unused}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{Version pinning (commit SHA 50\%, version tag 44\%, branch or other 5\%) and workflow triggers.}
+\caption{Version pinning and workflow triggers.}
+\label{fig:pinning}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figplaceholder{0 actions 1,886; 1 action 13,313; 2 actions 4,695; 3 actions 2,350; 4 actions 1,299; 5 actions 687; 6 actions 353; 7 actions 193; 8 or more 240.}
+\caption{Catalogue security actions per repository ($n=25{,}016$).}
+\label{fig:peraction-count}
+\end{figure}
+
+\textbf{Answer to RQ1.} Most listed dependents in our filtered sample referenced the action in their workflows. The dependency graph is therefore a useful but imperfect indicator of use, and adoption should be confirmed from workflow files. These results apply to starred, non-fork, non-archived repositories with at least ten commits.
+
+% =====================================================================
+\section{RQ2: Categories of Security Actions}\label{sec:stage2}
+
+\textbf{Motivation.} A recommender needs reliable categories, but the Marketplace Security tag is chosen by publishers and is noisy.
+
+\textbf{Approach.} We defined a scheme of 15 categories: 14 security categories (SAST, dependency scanning, dependency updates, secret scanning, container scanning, infrastructure-as-code (IaC) scanning, cloud posture, DAST, SBOM and licence checking, provenance and signing, workflow hardening, malware detection, credential and authentication helpers, and AI agent security) and a non-security class. Two authors independently labelled a stratified sample of 300 actions using each action's name, description, README excerpt and inputs; each action could receive several categories.
+
+\textbf{Results.} The most frequent categories were SAST, dependency scanning, secret scanning, malware detection and DAST, while cloud posture and dependency updates were the rarest. Between 12\% and 14\% of the sampled actions, depending on the annotator, were judged not to be security tools, and both annotators agreed on this for 12\% of the sample, which confirms that the Security tag is noisy. Most actions were single-purpose: 79\% received one category, 21\% received two or more, and only 5\% received three or more.
+
+Agreement was almost perfect, with a macro-averaged Cohen's $\kappa$ of 0.88, an exact label-set match of 82\% and a mean Jaccard similarity of 0.89. It was highest for malware detection (0.96), IaC scanning (0.96), dependency updates (0.95) and credential helpers (0.95), and lowest for secret scanning (0.63) and cloud posture (0.66, based on only 6--9 positive labels). The 55 actions with any disagreement were mostly multi-purpose scanners where one annotator added a secondary category that the other did not. Disagreements were resolved jointly to form a reference set of 300 actions.
+
+As a baseline, a keyword-rule classifier built from the category definitions reached a macro F1 of 0.62 against the first annotator, 0.59 against the second, and 0.62 on the 245 actions where both agreed completely. It performed well on IaC scanning (F1 0.74--0.80) and provenance and signing (0.69--0.74), but poorly on workflow hardening (0.36--0.45), dependency updates (0.40--0.45), the non-security class (0.43--0.46) and SAST (about 0.50). On the reference set, evaluated with 5-fold cross-validation and thresholds tuned only on training folds, a TF-IDF classifier combined with the keyword rules reached a macro F1 of 0.68, significantly better than the keyword baseline (0.62; difference 0.056, 95\% CI 0.022--0.089), whereas a fine-tuned sentence-transformer (SetFit) did not improve on the baseline (0.62).
+
+The catalogue also shows why popularity cannot be used on its own to judge actions: of the 3,151 actions collected, 60\% have no dependents according to GitHub's dependents pages, 69\% have at most one, and the median is zero; adding repositories found through code search leaves 58\% with no known users. The catalogue records trust attributes for each action (verified creator, archived status, time since last release, and indicators of paid services or required external accounts), which the recommender uses to choose among actions within a category.
+
+\textbf{Answer to RQ2.} Security actions can be organised into 14 categories that annotators apply consistently. Automated classification is moderately accurate, with TF-IDF combined with keyword rules performing best; we use it to label the catalogue.
+
+% =====================================================================
+\section{RQ3: Repository Characteristics and Adoption}\label{sec:rq3}
+
+\textbf{Motivation.} Tailored recommendations are only meaningful if different repositories adopt different security tools.
+
+\textbf{Approach.} We fitted one mixed-effects logistic regression per category, with primary language as a random intercept. The outcome was whether the repository adopted an action of that category. Predictors were 37 repository features measured at a snapshot taken before the repository's first security action. Continuous features were log-transformed where skewed and standardised. We modelled the 9 categories with at least 100 adopters among 26,337 repositories. IaC scanning, DAST, malware, cloud posture and AI-agent security had too few adopters. P-values were corrected with the Benjamini--Hochberg procedure~\cite{bh1995}. We report an association as robust when it is also significant in a logistic regression with language fixed effects and standard errors clustered by repository owner. Of the 139 associations significant in the mixed model ($q<.05$), 93 meet this criterion. Re-running the analysis with keyword-based labels gave very similar results: the log odds ratios correlated at $r=0.93$, significance agreed for 93\% of tests, and no association significant under both label sets changed direction.
+
+\textbf{Results.} Fig.~\ref{fig:rq3heatmap} shows every odds ratio from the mixed models. Container scanning is strongly tied to containerised projects. Repositories with a Dockerfile had about three times the odds of adopting it (OR 3.12, 95\% CI 2.65--3.67), and repositories with Kubernetes or Helm manifests had similar odds (OR 3.48, 2.65--4.57). These effects are almost identical in the owner-clustered model (OR 3.08 and 3.47). Container scanning was also the most predictable category (AUC 0.85).
+
+Provenance and signing actions are associated with release activity. Each standard-deviation (SD) increase in (log) number of releases raised the odds of adoption by 44\% (OR 1.44, 1.35--1.53). Publishing to a package registry raised them by 30\% (OR 1.30, 1.15--1.47). Having a Dockerfile (OR 1.62, 1.45--1.82) was also associated, which is consistent with image signing. A release-triggered workflow had a smaller effect (OR 1.17) that was not significant in the owner-clustered model.
+
+SAST adoption is only weakly predictable. It had the lowest discrimination of all categories (AUC 0.72). Its effect sizes were no smaller than those of other categories (median $|\log\mathrm{OR}|$ 0.19 in both cases), and with 8,635 adopters many were statistically significant. Rather than being unrelated to repository characteristics, SAST adoption is spread across many kinds of projects. The strongest predictor was a \texttt{SECURITY.md} file (OR 2.38, 2.18--2.60).
+
+\textit{Other robust patterns.} A \texttt{SECURITY.md} file was associated with higher adoption odds in 7 of 9 categories, robustly in 6 (ORs 1.50--2.49). Credential and authentication actions were associated with deploying to the cloud (OR 2.84, 2.35--3.44), and dependency-update automation with having a lockfile (OR 1.95, 1.58--2.42). Workflow hardening was associated with an explicit workflow permissions block (OR 1.58) and a larger contributor base (OR 1.52 per SD). Older repositories had lower adoption odds in most categories, robustly for container scanning, dependency scanning, SAST, secret scanning and SBOM/licence (ORs 0.44--0.83 per SD). Primary language accounted for a moderate share of the variation for SAST, dependency scanning and container scanning (ICC 0.11--0.14), and little for the other categories (ICC $\le$ 0.06).
+
+\textit{Limitations.} Ecosystem indicators overlap strongly with primary language, so we interpret ecosystem effects only where the owner-clustered model agrees. Non-adopters were sampled, which biases intercepts but not odds ratios. Snapshots precede a repository's first security action of any kind, not its first action in each category.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{rq3_odds_ratio_heatmap.png}
+\caption{Adoption odds ratios per category from the mixed-effects models (26,337 repositories). Cells show the odds ratio for having the feature, or per standard deviation for continuous features; colour is the log odds ratio. Asterisks mark Benjamini--Hochberg $q<.05$ (*), $q<.01$ (**) and $q<.001$ (***).}
+\label{fig:rq3heatmap}
+\end{figure*}
+
+\textbf{Answer to RQ3.} Adoption is associated with visible repository characteristics, particularly container artefacts, release activity, cloud deployment and security policies. These are associations, not evidence of cause or security need.
+
+% =====================================================================
+\section{RQ4 Methodology: Code-Based Recommender}\label{sec:rq4method}
+
+\subsection{Task}
+Let $S_r$ be repository $r$ at commit $c_r^{\mathrm{pre}}$: the parent of its first commit that adds a catalogue security Action, or, for a non-adopter, a commit date-matched to the adopters (Section~\ref{sec:data}). Each snapshot has targets
+\begin{equation}
+\mathbf{y}_r=(y_r^{\mathrm{adopt}},y_r^{1},\dots,y_r^{K})\in\{0,1\}^{1+K},\label{eq:targets}
+\end{equation}
+where $y_r^{\mathrm{adopt}}$ marks any later adoption and $y_r^{k}$ adoption of category $k$. We model $K=8$ categories from RQ2: six \emph{core} categories (SAST, dependency scanning, dependency updates, container scanning, workflow hardening, provenance/signing) and two \emph{low-data} ones (secret scanning, SBOM/licence), which are reported but excluded from macro averages. IaC scanning is handled by a Checkov rule; credential helpers (deployment plumbing), malware detection and DAST (too few adopters) are excluded. The model outputs $\hat{\mathbf{p}}_r=f_\theta(S_r)$. The recommender drops categories the repository already covers or with $\hat p_r^k<0.05$, shows the top three, and picks an Action within each by the trust ranking of Section~\ref{sec:stage2}. Because $S_r$ precedes adoption, the adopted Action is never visible to the model.
+
+\subsection{Training Data}\label{sec:rq4data}
+We use the 2026-05-22 release of the Cardoen et al.\ dataset~\cite{cardoen2024,cardoenzenodo}. It is the only source we have that dates each repository's first security Action and also contains comparable repositories that never adopt one. The sample has 24,991 snapshots (12,261 adopters, 12,730 non-adopters, 17,887 owners, 2015--2025). Snapshots from 2026 are excluded: the final, partial quarter is skewed toward adopters (188 vs.\ 72 in March 2026), so the snapshot date would act as a proxy for the label.
+
+We do not train on the RQ1 dependents, for four reasons. (i) All are adopters, so they cannot inform the adoption target. (ii) Collection was capped per Action, so heavily used Actions are cut to a few percent of their users (CodeQL: about 195K reported, 4.3K kept), and the category mix is distorted: SAST is 24\% of eligible dependents but 67\% of Cardoen adopters. (iii) Only 355 pass our filters, about 1.7\% of the training set. (iv) Adding them gave no consistent gain (Section~\ref{sec:rq4trainingdata}). They are not used by the final model.
+
+\subsection{Repository Representation}\label{sec:repr}
+A repository is not scored if it has no source, manifest, IaC or container file, or is below the adopters' 5th percentile in both source lines and file count. Each snapshot is reduced to at most $N=256$ files in priority tiers: (0)~README, workflows, CI, manifests, Dockerfiles, IaC, security configuration and build files; (1)~source files, round-robin across top-level folders with entry points first; (2)~configuration and up to four lockfiles; (3)~up to 16 test and 16 documentation files. In a pilot on 3,612 snapshots, this cap kept 99.4\% of tier-0 files and 89.0\% of source lines.
+
+Each file $f$, prefixed with its path, is embedded with the frozen CodeT5+ 110M embedding model~\cite{codet5p}, which maps code and text into one space. Its 512-token windows $w$ are averaged by length:
+\begin{equation}
+\mathbf{e}_f=\frac{\sum_{w\in f}|w|\,\mathbf{h}_w}{\big\lVert\sum_{w\in f}|w|\,\mathbf{h}_w\big\rVert_2}\in\mathbb{R}^{256}.\label{eq:embed}
+\end{equation}
+Freezing the encoder keeps the trainable model small enough for about 15K training repositories. A metadata vector $\mathbf{m}_f$ adds one-hot kind (14), tier and language (top 20 plus other), log size and depth, and, for each of six static scanners (Gitleaks~\cite{gitleaks}, Semgrep~\cite{semgrep}, Hadolint~\cite{hadolint}, Checkov~\cite{checkov}, zizmor~\cite{zizmor}, OSV-Scanner~\cite{osvscanner}), $\log(1+n)$ of the file's finding count and severity-weighted count. Each scanner gives evidence for a specific category, and none executes repository code. OSV advisories published after the snapshot date are discarded, and secrets are redacted. The file token is
+\begin{equation}
+\mathbf{x}_f=\mathrm{MLP}_{\mathrm{file}}([\mathbf{e}_f;\mathbf{m}_f])\in\mathbb{R}^{d},\quad d=128.\label{eq:filetoken}
+\end{equation}
+Repository-wide evidence (file and line counts per kind, language mix, findings per tool and severity, frequent zizmor rules and Semgrep CWEs) forms a 100-feature table $\mathbf{z}_r$. It is log-transformed, standardised on training rows, and embedded as one token $\mathbf{x}_{\mathrm{TAB}}$.
+
+\subsection{Model and Training}
+The input is a learned summary token, the table token and the file tokens,
+\begin{equation}
+\mathbf{X}^{(0)}=[\mathbf{x}_{\mathrm{REPO}};\mathbf{x}_{\mathrm{TAB}};\mathbf{x}_{f_1};\dots;\mathbf{x}_{f_{n_r}}],\label{eq:sequence}
+\end{equation}
+encoded by two pre-norm Transformer layers~\cite{vaswani2017} (4 heads, feed-forward width 256, GELU, padding mask). No positional encoding is used: a repository is an unordered set of files, and attention without positions is permutation-invariant. We use a set model rather than pooled file vectors so that a few decisive files, such as one Dockerfile among hundreds of sources, can be weighted differently per category; pooled-embedding baselines test whether this matters. The heads read the final summary state:
+\begin{equation}
+\hat{\mathbf{p}}_r=\sigma\big(\mathbf{W}\,\mathrm{LN}(\mathbf{h}^{(2)}_{\mathrm{REPO}})+\mathbf{b}-\log\mathbf{w}\big).\label{eq:heads}
+\end{equation}
+All targets are trained jointly with a positively weighted cross-entropy,
+\begin{multline}
+\mathcal{L}=-\frac{1}{|B|}\sum_{r\in B}\sum_{k=0}^{K}\Big[w_k\,y_r^k\log\tilde p_r^k\\
++(1-y_r^k)\log\big(1-\tilde p_r^k\big)\Big],\label{eq:loss}
+\end{multline}
+where $\tilde p_r^k$ is the unshifted probability and $w_k=\min\!\big(\max(\sqrt{N_k^-/N_k^+},1),10\big)$ for the category's training counts $N_k^{\pm}$. The square root strengthens rare categories without the instability of full inverse-frequency weights. Since $w_k$ inflates logits by about $\log w_k$, subtracting it in~\eqref{eq:heads} yields probabilities that are comparable across categories, which ranking requires; per-category AUC is unchanged. We train with AdamW~\cite{adamw} (learning rate $10^{-4}$, weight decay 0.05, batch 32), dropout 0.2, and random removal of 20\% of files per step. Training stops early (patience 6, at most 40 epochs) on an owner-grouped 10\% validation split, and three seeds are averaged. Hyperparameters were chosen on validation loss only.
+
+\subsection{Evaluation Design}
+We use a 70/20/10 owner-grouped holdout, so templates shared within an organisation cannot leak across splits. The \emph{backtest} is the newest 10\% of snapshots (2,511, from mid-2025), as a deployed model would meet them; their owners are removed from the other splits. The \emph{test} split is 20\% of rows (5,008), drawn from older rows with StratifiedGroupKFold by owner, stratified on each repository's rarest adopted category. The remaining 14,855 rows are used for training.
+
+We report per-category ROC-AUC and PR-AUC, and summarise the core categories $\mathcal{C}$ as
+\begin{equation}
+\mathrm{AUC}_{\mathrm{core}}=\frac{1}{|\mathcal{C}|}\sum_{k\in\mathcal{C}}\mathrm{AUC}_k.\label{eq:coreauc}
+\end{equation}
+For test adopters $\mathcal{A}$ with adopted set $Y_r$, rank $\mathrm{rank}_r$ of the best-ranked adopted category and top three $T_r$,
+\begin{equation}
+\begin{gathered}
+\mathrm{MRR}=\frac{1}{|\mathcal{A}|}\sum_{r\in\mathcal{A}}\frac{1}{\mathrm{rank}_r},\\
+\mathrm{R@3}=\frac{1}{|\mathcal{A}|}\sum_{r\in\mathcal{A}}\frac{|T_r\cap Y_r|}{|Y_r|}.
+\end{gathered}\label{eq:ranking}
+\end{equation}
+AUC measures separation of adopters from non-adopters; MRR and R@3 measure the short list a developer sees. Both are needed, since popularity scores well on MRR with an AUC of 0.5. 95\% confidence intervals (CIs) come from 300 bootstrap resamples, and model differences use a paired bootstrap on the same repositories.
+
+Baselines isolate alternative explanations: \emph{Popularity} (one list for all); \emph{Date only} (a control for timing shortcuts); \emph{Rules} (scanner findings mapped to categories); \emph{Likeness} (similarity to the 10 nearest adopters); gradient boosting on the table (\emph{GBM-table}) and on table plus pooled embeddings (\emph{GBM-all}); and the earlier metadata model with all 58 features (\emph{Meta}) or only the 36 observable at the snapshot (\emph{Meta-snap}). We also run a cumulative feature ablation, removal variants, file caps of 64 and 128, a variant excluding adoptions within six days of repository creation, a learning curve on owner-grouped subsets of 1K--10K rows (three repeats), and the dependents experiment.
+
+\subsection{Explanations}
+A file's effect on category $k$ is measured by removing it:
+\begin{equation}
+\Delta_f^k=\hat p^k(S_r)-\hat p^k(S_r\setminus\{f\}).\label{eq:delta}
+\end{equation}
+The same is done for all files of one kind, and for the table (replaced by its training mean). We test whether attention from the summary token tracks~\eqref{eq:delta}, using top-1 agreement against chance and the per-repository Spearman correlation, on all 7,519 test and backtest repositories. Explanations shown to developers rank files and file kinds by $\Delta$, and add their scanner findings and the three most similar adopters from other owners.
+
+\subsection{Recommender Tool}\label{sec:tool}
+The tool is a web application and a command-line script. Given a public repository and, optionally, a commit, it fetches the code at that commit, runs the six scanners and scores it with the final model, trained on all Cardoen snapshots. It recommends nothing when the repository has nothing to secure or is too small to judge (Section~\ref{sec:repr}), or when every category is already covered or scores below 0.05. Otherwise it shows at most three categories, each with an Action chosen by the trust ranking, the file kinds with the largest removal effects, their scanner findings and the three most similar adopters. Scoring a repository at the commit before its first security Action shows what the tool would have recommended at that time (Fig.~\ref{fig:example}).
+
+% =====================================================================
+\section{RQ4 Results}\label{sec:rq4results}
+
+\subsection{Overall Performance}
+
+\begin{table*}[t]
+\caption{Test Split (Older Repositories) and Backtest (Newest 10\%). Adopt.: Adoption ROC-AUC; Core: Core Macro ROC-AUC~\eqref{eq:coreauc}}
+\label{tab:main}
+\centering
+\begin{tabular}{|l|c|c|c|c|c|c|c|c|}
+\hline
+ & \multicolumn{4}{c|}{\textbf{Test}} & \multicolumn{4}{c|}{\textbf{Backtest}} \\
+\cline{2-9}
+\textbf{Model} & \textbf{Adopt.} & \textbf{Core} & \textbf{MRR} & \textbf{R@3} & \textbf{Adopt.} & \textbf{Core} & \textbf{MRR} & \textbf{R@3} \\
+\hline
+Popularity  & 0.500 & 0.500 & 0.847 & 0.868 & 0.500 & 0.500 & 0.649 & 0.757 \\
+Rules       & 0.589 & 0.588 & 0.593 & 0.701 & 0.586 & 0.569 & 0.483 & 0.523 \\
+Likeness    & 0.651 & 0.623 & 0.874 & 0.876 & 0.611 & 0.600 & 0.671 & 0.759 \\
+Meta-snap   & 0.700 & 0.734 & 0.871 & 0.878 & 0.637 & 0.654 & 0.670 & 0.748 \\
+Meta        & 0.738 & 0.772 & 0.873 & 0.883 & 0.650 & 0.674 & 0.676 & 0.772 \\
+GBM-table   & 0.721 & 0.767 & 0.878 & 0.888 & 0.646 & 0.692 & 0.678 & 0.785 \\
+GBM-all     & 0.729 & 0.769 & 0.877 & 0.892 & 0.651 & 0.699 & 0.678 & 0.797 \\
+\hline
+\textbf{Transformer} & \textbf{0.731} & \textbf{0.776} & 0.874 & 0.882 & \textbf{0.660} & \textbf{0.702} & 0.677 & 0.793 \\
+\hline
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\caption{Transformer Minus Baseline (Paired Bootstrap, 95\% CI)}
+\label{tab:paired}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{vs.} & \textbf{Core, test} & \textbf{Core, backtest} & \textbf{Adopt., test} & \textbf{Adopt., backtest} \\
+\hline
+GBM-all   & $+$0.007 [$-$0.002, 0.016] & $+$0.002 [$-$0.008, 0.014] & $+$0.002 [$-$0.006, 0.009] & $+$0.009 [$-$0.003, 0.019] \\
+GBM-table & $+$0.009 [$-$0.000, 0.019] & $+$0.010 [$-$0.001, 0.021] & $+$0.011$^{\mathrm{a}}$ [0.003, 0.019] & $+$0.014$^{\mathrm{a}}$ [0.001, 0.024] \\
+Meta      & $+$0.004 [$-$0.007, 0.016] & $+$0.028$^{\mathrm{a}}$ [0.012, 0.045] & $-$0.007 [$-$0.020, 0.006] & $+$0.009 [$-$0.013, 0.029] \\
+Meta-snap & $+$0.041$^{\mathrm{a}}$ [0.027, 0.052] & $+$0.048$^{\mathrm{a}}$ [0.031, 0.065] & $+$0.032$^{\mathrm{a}}$ [0.018, 0.046] & $+$0.023$^{\mathrm{a}}$ [0.000, 0.042] \\
+\hline
+\multicolumn{5}{l}{$^{\mathrm{a}}$CI excludes zero.}
+\end{tabular}}
+\end{table}
+
+The transformer reaches a core AUC of 0.776 (95\% CI [0.764, 0.787]) on the test split and 0.702 ([0.686, 0.719]) on the backtest (Table~\ref{tab:main}). The learned models in Table~\ref{tab:main} lose 0.07--0.10 in core AUC on the backtest, showing that adoption drifts over time. Date alone gives weak signal on the test split (adoption AUC 0.587), indicating residual imbalance after date matching, and none on the backtest.
+
+Three results stand out (Table~\ref{tab:paired}). First, code beats metadata available at the same time: the transformer exceeds Meta-snap on every measure ($+$0.041 and $+$0.048 core AUC). The full metadata model is competitive on the test split but relies on stars and forks collected after the snapshot; on the backtest it falls to 0.674, 0.028 below the transformer. Second, the transformer is not significantly better than gradient boosting on the same inputs (GBM-all, within $\pm$0.01), although it beats the table alone on adoption. Third, ranking gains are modest: popularity already reaches an MRR of 0.847 because SAST is usually the first adoption, and learned models add only 0.02--0.03 on both splits. Scanner rules alone rank poorly (MRR 0.593).
+
+\subsection{Per-Category Performance}
+
+\begin{table}[t]
+\caption{Per-Category ROC-AUC on the Test Split, Transformer PR-AUC (Base Rate) and Transformer Backtest ROC-AUC}
+\label{tab:category}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{|l|r|c|c|c|c|c|c|}
+\hline
+\textbf{Category} & $\boldsymbol{n^+}$ & \textbf{Transf.} & \textbf{GBM-all} & \textbf{Meta} & \textbf{Meta-snap} & \textbf{PR-AUC (base)} & \textbf{Backtest} \\
+\hline
+SAST                       & 1694 & 0.723 & 0.721 & 0.740 & 0.699 & 0.547 (0.338) & 0.621 \\
+Dependency scanning        &  542 & 0.768 & 0.765 & 0.788 & 0.752 & 0.294 (0.108) & 0.668 \\
+Provenance/signing         &  374 & 0.748 & 0.753 & 0.776 & 0.749 & 0.215 (0.075) & 0.642 \\
+Workflow hardening         &  188 & 0.782 & 0.773 & 0.790 & 0.755 & 0.115 (0.038) & 0.701 \\
+Dependency updates         &  181 & 0.779 & 0.789 & 0.680 & 0.651 & 0.133 (0.036) & 0.759 \\
+Container scanning         &  159 & 0.855 & 0.814 & 0.858 & 0.801 & 0.170 (0.032) & 0.820 \\
+Secret scanning$^{\mathrm{a}}$ & 28 & 0.684 & 0.620 & 0.686 & 0.622 & 0.012 (0.006) & 0.658 \\
+SBOM/licence$^{\mathrm{a}}$    & 49 & 0.819 & 0.839 & 0.837 & 0.790 & 0.050 (0.010) & 0.769 \\
+\hline
+\multicolumn{8}{l}{$^{\mathrm{a}}$Low-data category, excluded from the core average.}
+\end{tabular}}
+\end{table}
+
+Container scanning is the most predictable category (0.855; Table~\ref{tab:category}), consistent with Dockerfiles and IaC being direct evidence of need (cf.\ RQ3). Dependency updates is where code clearly beats metadata (0.779 vs.\ 0.680 on the test split, 0.759 vs.\ 0.587 on the backtest). The metadata model leads most clearly in SAST, dependency scanning and provenance (by 0.017--0.028), the categories most tied to large, popular projects; these also decline most on the backtest. PR-AUC exceeds the base rate by 1.6--5.4 times in every category.
+
+\subsection{What the Model Uses}
+
+\begin{table}[t]
+\caption{Feature Ablation (Core ROC-AUC). $\Delta$: Paired Difference from the Full Model, 95\% CI}
+\label{tab:ablation}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Input} & \textbf{Test} & $\boldsymbol{\Delta}$ & \textbf{Backtest} & $\boldsymbol{\Delta}$ \\
+\hline
+README only               & 0.664 & $-$0.112 [$-$0.127, $-$0.097] & 0.629 & $-$0.073 [$-$0.091, $-$0.054] \\
++ language mix, size      & 0.762 & $-$0.014 [$-$0.021, $-$0.007] & 0.692 & $-$0.009 [$-$0.020, 0.001] \\
++ file names, manifests   & 0.762 & $-$0.014 [$-$0.022, $-$0.007] & 0.695 & $-$0.007 [$-$0.017, 0.004] \\
++ scanner findings        & 0.769 & $-$0.007 [$-$0.011, $-$0.003] & 0.701 & $-$0.000 [$-$0.006, 0.006] \\
++ file contents (full)    & 0.776 & -- & 0.702 & -- \\
+\hline
+Contents only             & 0.778 & $+$0.002 [$-$0.003, 0.008] & 0.704 & $+$0.002 [$-$0.008, 0.011] \\
+Contents + findings       & 0.775 & $-$0.001 [$-$0.006, 0.005] & 0.701 & $-$0.001 [$-$0.010, 0.007] \\
+64 files                  & 0.779 & $+$0.004 [0.000, 0.007] & 0.709 & $+$0.007 [0.003, 0.012] \\
+128 files                 & 0.777 & $+$0.001 [$-$0.002, 0.003] & 0.706 & $+$0.005 [0.001, 0.008] \\
+\hline
+\end{tabular}}
+\end{table}
+
+Most of the signal comes from what a repository \emph{is} (Table~\ref{tab:ablation}). The README alone reaches 0.664; adding language mix and size raises this to 0.762, level with GBM-table. File names and manifests add nothing further, and scanner findings and file contents add 0.014 together on the test split but nothing significant on the backtest. File contents alone match the full model, so the table and findings are redundant for accuracy; their value is in explanation. The model is insensitive to the file cap, and 64 files is marginally better at a third of the training time, which suggests that low-priority source files add noise. Excluding the 251 adopters snapshotted within six days of repository creation leaves the conclusion unchanged (core AUC 0.780 on the test split and 0.710 on the backtest; $+$0.016 [0.000, 0.032] over GBM-all on shared repositories).
+
+\subsection{Training Data}\label{sec:rq4trainingdata}
+The transformer leads GBM-all at every training size, from 1K rows (0.704 vs.\ 0.685 on the test split) to the full set (0.776 vs.\ 0.769), with the largest margins at 5K rows or fewer, consistent with the benefit of pretrained file embeddings. No model has saturated on the test split. On the backtest the metadata model levels off after 10K rows (0.675 to 0.674), while code-based models still improve slightly.
+
+Adding the dependents to training, for the category targets only, changed core AUC by $-$0.001 [$-$0.004, 0.001] on the test split and $+$0.005 [0.000, 0.009] on the backtest, and lowered backtest adoption AUC by 0.008 [$-$0.012, $-$0.003]. Per-category effects were small and of mixed sign, which supports training on Cardoen repositories only.
+
+\subsection{Explanations}
+No single file is decisive: removing the most influential file changes a prediction by at most 0.006 on average. Attention is only weakly faithful. The most-attended file is the most influential one in 4--10\% of repositories for most targets (1.7\% for secret scanning; chance: 1.3\%), and the median Spearman correlation is 0.20--0.49 for most targets but near zero for dependency updates (0.09) and negative for secret scanning ($-$0.14). File kinds, in contrast, behave as expected: for true adopters, removing all source files lowers SAST and dependency-scanning scores by about 0.032; IaC files ($-$0.009) and Dockerfiles ($-$0.005) drive container scanning; IaC and build files drive workflow hardening; and configuration files drive dependency updates. We therefore explain recommendations by file kinds and removal effects, not attention weights.
+
+Fig.~\ref{fig:example} shows the recommender's output for a repository from after the training period: all three recommended categories were adopted later, and the SAST recommendation is explained by the repository's source files and Checkov findings.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{kubeflex_example.png}
+\caption{Code-model recommendation for \texttt{kubestellar/kubeflex} at its last commit before its first security Action (January 2026, after the training period). Dark bars are recommended; dependency updates is already covered by Dependabot. The repository later adopted SAST, dependency scanning and workflow hardening (all three recommendations) and container scanning (ranked fourth).}
+\label{fig:example}
+\end{figure}
+
+\subsection{Answer to RQ4}
+A model that reads a repository's files predicts which security categories it will adopt better than popularity, scanner rules and metadata available at the same time ($+$0.041 to $+$0.048 core AUC), and it degrades less over time than the full metadata model. The file-level transformer matches but does not significantly beat gradient boosting on the same features, and on the test split it does not significantly beat the full metadata model either. Most predictive signal comes from repository composition (language mix, size and structure); file contents add a small gain, while scanner findings and similar adopters make recommendations explainable.
+
+% =====================================================================
+\section{Threats to Validity}\label{sec:threats}
+
+\subsection{Construct Validity}
+\textit{Adoption is not need.} A repository that never adopted a tool may still need it, and one that adopted may have done so for unrelated reasons. Our results describe adoption behaviour, not security requirements. We have not validated genuine need.
+
+\textit{Usage is measured through workflow YAML only.} Actions invoked indirectly, inside another action or a reusable workflow, are not counted. GitHub Apps and repository settings such as Dependabot alerts or secret scanning are not visible in workflow files. Our adoption estimates are therefore likely to be conservative.
+
+\textit{The dependency graph is an imperfect proxy.} In RQ1, 15.2\% of listed dependents did not reference the action and 0.4\% could not be checked (\todo{update after the RQ1 re-run}). Removal after indexing, graph lag, non-default branches and indirect use are plausible but unverified explanations. A few actions account for much of the gap; for example, \texttt{pyre-action} and \texttt{pysa-action} show near-zero usage, which we suspect is due to an owner rename.
+
+\todo{Confirm the owner-rename explanation (check the original repository paths via the GitHub API or \texttt{git ls-remote}). If confirmed, replace ``which we suspect is due to'' with ``which we confirmed is due to''; if not, drop the explanation and list these as unexplained cases.}
+
+\textit{Category labels are imperfect.} Our taxonomy is a design decision. Agreement was high but lower for secret scanning and cloud posture. The two annotators also designed the taxonomy, which may make categories appear more consistent than they would to outside annotators. The keyword-rule baseline was derived from the category definitions, which may favour the hybrid classifier over purely learned models.
+
+\subsection{Internal Validity}\label{sec:data}
+\textit{Selection into adoption.} A repository may adopt a tool because its maintainer learned about it, not because the repository changed. We did not test a stricter adopter definition, such as keeping only repositories that changed something before adopting; we leave this to future work.
+
+\textit{Snapshot timing and leakage.} We profile each repository before its first security action, so the adopted tool is never visible to the model. A repository's features may already reflect an earlier adoption in a different category. To avoid timing bias, we profile non-adopters at dates matched to adopters' dates, with 95\% matched and 5\% drawn at random from workflow commits when no date overlaps. Date alone still gives an adoption AUC of 0.587 on the RQ4 test split.
+
+\textit{Feature extraction.} RQ3 features are extracted from the repository root only, so Dockerfiles, manifests and lockfiles in subfolders are missed, which affects monorepos in particular. Actions are matched by owner and repository name, so renamed or moved actions may be missed.
+
+\textit{Dependence between repositories.} Organisations copy workflow templates. RQ3 clusters standard errors by owner and removes near-duplicates; RQ4 uses owner-grouped splits.
+
+\textit{Tooling correctness.} We used generative AI to help draft collection and modelling scripts. We ran every script, checked the outputs, and made all design decisions.
+
+\subsection{External Validity}\label{sec:external}
+\textit{Dataset scope.} The Cardoen et al.\ dataset covers established, public repositories (52,956 in our copy). Findings may not hold for small or short-lived projects, private repositories, or other platforms.
+
+\textit{Sampling and additional adopters (RQ3).} We used 13,177 of the 39,484 non-adopters: a random sample of 10,000 plus the date-matched non-adopters of the RQ4 code sample. Sampling on the outcome shifts intercepts but not odds ratios; because the added non-adopters were date-matched rather than random, odds ratios could shift slightly, but adding them changed no reported finding (log odds ratios correlated at $r=0.998$ with the fit on the first 23,065 repositories, and no significant association changed direction). Extra adopters were found through GitHub code search, which covers only default branches, skips large files and limits results, so any search bias affects adopters only.
+
+\textit{Time.} The Marketplace was scraped on November 10, 2026 and changes continually. Adoption drifts: RQ4 performance is lower on the newest snapshots.
+
+\textit{Filtering and cap on dependents.} RQ1 excludes forks, archived and unstarred repositories and those with fewer than ten commits. For capped actions, the 3,000 records are the first listed rather than a random sample.
+
+\subsection{Statistical Conclusion Validity}
+\textit{Association, not causation.} A \texttt{SECURITY.md} file is associated with higher adoption, but more likely signals a security-minded project than causes adoption.
+
+\textit{Multiple testing and power.} We corrected p-values with Benjamini--Hochberg and report odds ratios with CIs, since large categories produce many significant small effects. Five categories had too few adopters to model. The Laplace fit of the mixed model did not fully converge for some categories, and repeated runs on the same data gave slightly different estimates for those categories (139 to 143 significant associations, 93 robust in both); the counts should be read as approximate, and the owner-clustered model, which is fitted exactly, is our robustness check.
+
+\textit{Small samples.} RQ2 uses 300 labelled actions, with only about 15--20 per category in each training fold, so category-level scores are noisy and SetFit's result may reflect too little data. In RQ4, secret scanning and SBOM/licence have only 28 and 49 test positives.
+
+% =====================================================================
+\section{Conclusion and Future Work}
+
+This pilot study examined the use of security actions on GitHub and whether repository context can guide recommendations. For RQ1, 84.4\% of listed dependents referenced the action, so the dependency graph is a useful but imperfect indicator of use (\todo{update after the RQ1 re-run}). For RQ2, we organised actions into 14 security categories with high annotator agreement, and TF-IDF with keyword rules classified them best (macro F1 0.68). For RQ3, adoption was associated with container artefacts, release activity and security policies. For RQ4, a code-based model predicted later adoption better than popularity, rules and snapshot-time metadata, although its ranking gains over popularity were modest and it did not significantly beat gradient boosting, or the full metadata model on the test split. Adoption does not by itself show security need.
+
+Our next step is to strengthen the data on real action usage. Verification will be extended to composite actions and reusable workflows, and will account for subpaths and renamed repositories. Where usage cannot be determined, we will record the reason, and we will use workflow commit histories to identify when each action was added or removed. We will also use a manually labelled set of repositories to judge whether recommendations are relevant, beyond whether they were historically adopted. Finally, the model reads at most 256 files per repository. Agents or retrieval-augmented generation (RAG) that search the whole repository could find evidence beyond this cap and explain recommendations in plain language; we leave these to future work.
+
+\section*{Data Availability}
+The scripts, hand labels, collected datasets, trained models and results are provided in a replication package; its guide (\texttt{docs/REPLICATION.md}) maps each table and figure to the script that produces it.
+
+\section*{AI Usage}
+Generative AI assisted with scripting, formatting, and cleaning and organising CSV files. It was not used to label any dataset and does not serve as ground truth.
+
+% =====================================================================
+\begin{thebibliography}{00}
+\bibitem{chembakottu2026} B. Chembakottu and M. P. Robillard, ``Characterizing GitHub Security Actions alerts for web application tutorials,'' arXiv:2611.23967, Nov. 2026.
+\bibitem{ma2026} C. Ma, J. Shi, R. Han, W. Sun, Y. Niu, Y. Lyu, Z. Yang, and D. Lo, ``Missing security-fix backporting for GitHub Actions workflows,'' arXiv:2611.22519, Nov. 2026, to appear in \textit{Proc. 49th IEEE/ACM Int. Conf. Softw. Eng. (ICSE)}, 2027.
+\bibitem{fares2026} M. Fares, Y. Gamage, and B. Baudry, ``Unpacking security scanners for GitHub Actions workflows,'' arXiv:2601.14455, 2026.
+\bibitem{kubo2026} Y. Kubo, F. Kanei, M. Akiyama, T. Wakai, and T. Mori, ``Action required: A mixed-methods study of security practices in GitHub Actions,'' in \textit{Proc. Netw. Distrib. Syst. Secur. Symp. (NDSS)}, San Diego, CA, USA, Feb. 2026, doi: 10.14722/ndss.2026.240483.
+\bibitem{crossrec} P. T. Nguyen, J. Di Rocco, D. Di Ruscio, and M. Di Penta, ``CrossRec: Supporting software developers by recommending third-party libraries,'' \textit{J. Syst. Softw.}, vol. 161, Art. no. 110460, 2020.
+\bibitem{libseek} Q. He, B. Li, F. Chen, J. Grundy, X. Xia, and Y. Yang, ``Diversified third-party library prediction for mobile app development,'' \textit{IEEE Trans. Softw. Eng.}, vol. 48, no. 1, pp. 150--165, Jan. 2022.
+\bibitem{grec} B. Li, Q. He, F. Chen, X. Xia, L. Li, J. Grundy, and Y. Yang, ``Embedding app-library graph for neural third-party library recommendation,'' in \textit{Proc. 29th ACM Joint Meeting Eur. Softw. Eng. Conf. Symp. Found. Softw. Eng. (ESEC/FSE)}, 2021, pp. 466--477.
+\bibitem{pyrec} B. Li, H. Quan, J. Wang, P. Liu, H. Cai, Y. Miao, Y. Yang, and L. Li, ``Neural library recommendation by embedding project-library knowledge graph,'' \textit{IEEE Trans. Softw. Eng.}, vol. 50, no. 6, pp. 1620--1638, Jun. 2024, doi: 10.1109/TSE.2024.3393504.
+\bibitem{nguyen2023bias} P. T. Nguyen, R. Rubei, J. Di Rocco, C. Di Sipio, D. Di Ruscio, and M. Di Penta, ``Dealing with popularity bias in recommender systems for third-party libraries: How far are we?'' arXiv:2304.10409, Apr. 2023.
+\bibitem{disipio2025} C. Di Sipio, J. Di Rocco, D. Di Ruscio, and V. Bulhakov, ``Addressing popularity bias in third-party library recommendations using LLMs,'' arXiv:2501.10313, Jan. 2025.
+\bibitem{cigar} J. Huang and B. Lin, ``CIGAR: Contrastive learning for GitHub action recommendation,'' in \textit{Proc. IEEE 23rd Int. Work. Conf. Source Code Anal. Manip. (SCAM)}, 2023, pp. 61--71.
+\bibitem{flowstep} J. Huang, B. Lin, and Y. Kashiwa, ``FLOWSTEP: A framework for learning to predict GitHub Actions workflow steps,'' arXiv:2610.35650, Oct. 2026.
+\bibitem{gavel} P. T. Nguyen, J. Di Rocco, C. Di Sipio, M. Shakya, D. Di Ruscio, and M. Di Penta, ``Automatic categorization of GitHub Actions with transformers and few-shot learning,'' in \textit{Proc. 18th ACM/IEEE Int. Symp. Empirical Softw. Eng. Meas. (ESEM)}, 2024, pp. 468--474, doi: 10.1145/3674805.3690752.
+\bibitem{mnb} C. Di Sipio, R. Rubei, D. Di Ruscio, and P. T. Nguyen, ``A multinomial na\"{\i}ve Bayesian (MNB) network to automatically recommend topics for GitHub repositories,'' in \textit{Proc. Eval. Assess. Softw. Eng. (EASE)}, 2020, pp. 71--80.
+\bibitem{hybridrec} J. Di Rocco, D. Di Ruscio, C. Di Sipio, P. T. Nguyen, and R. Rubei, ``HybridRec: A recommender system for tagging GitHub repositories,'' \textit{Appl. Intell.}, Aug. 2022, doi: 10.1007/s10489-022-03864-y.
+\bibitem{legion} Y.-T. Dang, A. M. T. Bui, T. Le-Cong, P. T. Nguyen, Q.-T. Huynh, P.-T. Nguyen, and B. Le, ``LEGION: Harnessing pre-trained language models for GitHub topic recommendations with distribution-balance loss,'' in \textit{Proc. 28th Int. Conf. Eval. Assess. Softw. Eng. (EASE)}, Salerno, Italy, Jun. 2024, arXiv:2403.05873.
+\bibitem{bh1995} Y. Benjamini and Y. Hochberg, ``Controlling the false discovery rate: A practical and powerful approach to multiple testing,'' \textit{J. Roy. Statist. Soc. B}, vol. 57, no. 1, pp. 289--300, 1995.
+\bibitem{cardoen2024} G. Cardoen, T. Mens, and A. Decan, ``A dataset of GitHub Actions workflow histories,'' in \textit{Proc. 21st Int. Conf. Mining Softw. Repositories (MSR)}, 2024, pp. 677--681.
+\bibitem{cardoenzenodo} G. Cardoen, T. Mens, and A. Decan, ``A dataset of GitHub Actions workflow histories,'' Zenodo, ver. 2026-05-22. [Online]. Available: \url{https://zenodo.org/records/20340547}
+\bibitem{codet5p} Y. Wang, H. Le, A. D. Gotmare, N. D. Q. Bui, J. Li, and S. C. H. Hoi, ``CodeT5+: Open code large language models for code understanding and generation,'' in \textit{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2023.
+\bibitem{gitleaks} Gitleaks. [Online]. Available: \url{https://github.com/gitleaks/gitleaks}
+\bibitem{semgrep} Semgrep. [Online]. Available: \url{https://github.com/semgrep/semgrep}
+\bibitem{hadolint} Hadolint. [Online]. Available: \url{https://github.com/hadolint/hadolint}
+\bibitem{checkov} Checkov. [Online]. Available: \url{https://github.com/bridgecrewio/checkov}
+\bibitem{zizmor} zizmor. [Online]. Available: \url{https://github.com/zizmorcore/zizmor}
+\bibitem{osvscanner} OSV-Scanner. [Online]. Available: \url{https://github.com/google/osv-scanner}
+\bibitem{vaswani2017} A. Vaswani \textit{et al.}, ``Attention is all you need,'' in \textit{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2017.
+\bibitem{adamw} I. Loshchilov and F. Hutter, ``Decoupled weight decay regularization,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2019.
+\end{thebibliography}
+
+\end{document}

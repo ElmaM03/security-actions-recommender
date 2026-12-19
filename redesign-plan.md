@@ -52,10 +52,10 @@ Same splits (owner, temporal), plus RQ4 human relevance judgments (~100 repos, b
 - Project deadline not yet stated; it decides how much of the transformer work fits.
 - Intent labels: hand-label ~300 repos (both authors, blind κ), with code rules as weak labels.
 - Training target is still "adopted later"; RQ4 measures need.
-- Scale: stratified sample of ~3–5k repos, run on Modal (modal_run.py).
+- Scale: stratified sample of ~3–5k repos, run on Modal (setfit_categorizer_modal.py).
 
 ## Next step
-Write 17_fetch_snapshots.py: read cutoff_commit for adopters, non-adopters and dependents (repos.csv, deps_repos.csv), shallow-fetch each commit, extract file list/types, log failures, resumable. Then add embeddings and detector findings per file.
+Write fetch_snapshots.py: read cutoff_commit for adopters, non-adopters and dependents (repos.csv, deps_repos.csv), shallow-fetch each commit, extract file list/types, log failures, resumable. Then add embeddings and detector findings per file.
 
 ## Constraints
 Public repos only. Never put the GitHub token or Elma's email in any file, script or message (token is only exported in Terminal). Give exact Mac Terminal commands in run order. Explain plainly and show the code being explained.

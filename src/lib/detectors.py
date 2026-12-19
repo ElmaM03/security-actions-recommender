@@ -1,6 +1,6 @@
 """Run static security detectors on one snapshot folder and return findings WITH file paths.
 
-Used by g_code_model/18_run_detectors.py (and later by the recommender for a live repo).
+Used by 7_code_model/run_detectors.py (and later by the recommender for a live repo).
 
 Every finding has the same shape, whatever the tool:
     {"tool", "path" (relative to the repo root), "line", "rule", "severity" (high/medium/low/info), ...}
@@ -206,7 +206,10 @@ def run_zizmor(root, files, snapshot_date, timeout):
         loc = (f.get("locations") or [{}])[0]
         row = _find_key(loc, "start_point")
         det = f.get("determinations") or {}
-        out.append({"tool": "zizmor", "path": _rel(_find_key(loc, "given_path") or "", root),
+        # zizmor >= 1.x calls it verbatim_path (older: given_path). run_detectors.py ran with the old key only, so
+        # its zizmor findings have path "" - the train_transformer.py model never saw per-file zizmor features.
+        path = _find_key(loc, "given_path") or _find_key(loc, "verbatim_path") or ""
+        out.append({"tool": "zizmor", "path": _rel(path, root),
                     "line": (row or {}).get("row", -1) + 1 if row else None,
                     "rule": f.get("ident", ""), "severity": _sev(det.get("severity")),
                     "confidence": str(det.get("confidence", "")).lower()})

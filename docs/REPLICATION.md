@@ -61,7 +61,7 @@ The Cardoen et al. workflow dataset (`data/raw/workflows.*`) is the 2026-05-22 Z
 | Result | Script | Output |
 |---|---|---|
 | Snapshots and features (API) | `2_usage_data/build_usage_table.py`, `pick_negative_cutoffs.py`, `fetch_repo_features.py` | `data/interim/repos.csv`, `repo_features.jsonl` |
-| Mixed-effects and owner-clustered models | `6_rq3_associations/adoption_regression.py` | `results/rq3_associations/` |
+| Mixed-effects and owner-clustered models, odds-ratio heatmap figure | `6_rq3_associations/adoption_regression.py` | `results/rq3_associations/` (`odds_ratio_heatmap.png` is copied to `docs/rq3_odds_ratio_heatmap.png`) |
 | Keyword-label robustness check | `6_rq3_associations/adoption_regression.py --labels repo_category_matrix.csv` | `results/rq3_associations/` (move to `rq3_associations_keywords/`) |
 
 The script always writes to `results/rq3_associations/`, so back up the main run before the keyword run, then move the keyword output to `rq3_associations_keywords/` and restore the main run. Use a backup folder name that does not exist yet: `cp -r` into an existing folder nests the copy inside it.

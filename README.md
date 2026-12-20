@@ -1,5 +1,11 @@
 # Security GitHub Actions: adoption and recommendation pipeline
 
+Code and data for the report *A Pilot Study of a CI/CD Recommendation Tool for GitHub Security Actions*.
+
+**To reproduce the report's results, start with [docs/REPLICATION.md](docs/REPLICATION.md).** It maps each table and
+figure in the report to the script that produces it and the file it writes. This README describes the folder layout,
+the full pipeline, the data and the web demo.
+
 ## Layout
 
 The pipeline scripts are grouped into stage folders, numbered in the order the stages run. Within a
@@ -28,7 +34,6 @@ src/
     6_rq3_associations/    RQ3 regression: repo characteristics vs adoption per category
     7_code_model/          code-based model: snapshots, scanners, embeddings, baselines, transformer,
                            explanations, final model, live recommender, human judgment study
-  tools/                   one-off helpers, not part of the pipeline
 data/
   raw/               scraped or downloaded inputs; never edit by hand
   cache/             API caches (cs_cache/, deps_*_cache, scanner_evidence); safe to delete
@@ -45,6 +50,7 @@ results/
   shap/              `shap_importance.py` output (shap_importance.csv, shap_heatmap.png, shap_beeswarm_*.png, shap_vs_rq3.csv)
   code_model/        code-model outputs (snapshot_checks/, baselines/, transformer*/, ablation/, explanations/, ...)
 app/app.py           Streamlit web demo (Recommend + Backtest + Code model tabs)
+docs/REPLICATION.md  replication guide: report result -> script -> output file
 docs/examples/       saved repo snapshots for offline demos (*_features.json)
 archive/             backups, exact duplicates and scraper debug pages; not used by any script
 tests/               check_refactor.py: one script that checks the code (see "Checking the code")
@@ -62,6 +68,28 @@ A bare file name given as an argument is looked up in the project folders, so
 
 **Saving an experiment run:** `train_combined_model.py` always writes to `results/combined_model/latest/`. To keep a run,
 copy that folder to `results/combined_model/runs/<name>/`.
+
+## Data
+
+`data/`, `models/` and `results/` are not in the repository, except for the training and testing tables listed below.
+
+**Raw workflow data.** The models are trained on the workflow-history dataset of Cardoen, Mens and Decan (MSR 2024),
+2026-05-22 release: https://zenodo.org/records/20340547. Download `workflows.csv.gz` and `workflows.tar.gz` from
+there into `data/raw/`. They are too large for GitHub (297 MB and 1.3 GB).
+
+**Training and testing tables in the repository.** These are built from the Cardoen data by the pipeline and define
+which repositories, snapshots and labels each model uses:
+
+| File | What it holds |
+|---|---|
+| `data/interim/repos.csv` | one row per repository: workflow dates, first security adoption, snapshot (cutoff) commit |
+| `data/interim/repo_action_matrix.csv` | which security Actions each repository adopted (0/1) |
+| `data/interim/repo_category_matrix_setfit.csv` | which security categories each repository adopted (0/1); the labels for the code model |
+| `data/interim/code_sample.csv` | the code-model sample: snapshot commit, label and group per repository; the 70/20/10 train/test/backtest split is drawn from it with a fixed seed (`holdout_splits` in `src/lib/code_features.py`) |
+| `results/cardoen_model/test_repos.csv` | the test repositories of the metadata (Cardoen) model and their adopted categories |
+
+The code model also needs the repository snapshots and file embeddings (about 6 GB), which are rebuilt by
+`7_code_model/fetch_snapshots.py` and `embed_files.py`. See [docs/REPLICATION.md](docs/REPLICATION.md).
 
 ## Pipeline (run order, with main inputs and outputs)
 

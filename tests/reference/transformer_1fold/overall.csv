@@ -1,0 +1,9 @@
+split,model,metric,value,ci_low,ci_high
+owner,transformer,adopt_roc_auc,0.5265956112852664,,
+owner,transformer,adopt_pr_auc,0.5402578710870216,,
+owner,transformer,core_macro_roc_auc,0.6743172053454276,,
+owner,transformer,mrr,0.8208648989898989,,
+owner,transformer,hit@1,0.7310606060606061,,
+owner,transformer,hit@3,0.8939393939393939,,
+owner,transformer,recall@3,0.8450757575757577,,
+owner,transformer,n_ranked,264.0,,

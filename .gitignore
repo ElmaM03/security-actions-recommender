@@ -16,3 +16,9 @@ checkpoints/
 ~$*
 __pycache__/
 *.pyc
+
+# local tool config
+.claude/
+
+# presentation files (kept locally, not in the repo)
+docs/presentation/

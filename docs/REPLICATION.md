@@ -29,7 +29,7 @@ tables below are relative to `src/pipeline/` (scripts) or the project root (outp
 | `data/embeddings/` | CodeT5+ file vectors (2.1 GB); lets you skip `embed_files.py` (GPU) | yes |
 | `models/` | trained categorizer, metadata and code models | yes |
 | `results/` | every table and figure behind the report | yes |
-| `data/cache/`, `data/fallback_*`, `archive/`, `backupcode/` | API caches and backups | no |
+| `data/cache/`, `data/fallback_*`, `archive/` | API caches and backups | no |
 
 The Cardoen et al. workflow dataset (`data/raw/workflows.*`) is the 2026-05-22 Zenodo release
 (https://zenodo.org/records/20340547). Download it from there if it is not included.

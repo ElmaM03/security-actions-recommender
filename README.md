@@ -47,7 +47,6 @@ results/
 app/app.py           Streamlit web demo (Recommend + Backtest + Code model tabs)
 docs/examples/       saved repo snapshots for offline demos (*_features.json)
 archive/             backups, exact duplicates and scraper debug pages; not used by any script
-backupcode/          copy of the code before the December 2026 reorganisation (see "Old file names")
 tests/               check_refactor.py: one script that checks the code (see "Checking the code")
 ```
 
@@ -121,55 +120,6 @@ pass/fail table. Groups are added with flags; none of them changes `data/`, `mod
 
 `GITHUB_TOKEN` enables the checks that need it; without it they are reported as skipped. The original
 code's results that the check compares against are in `tests/reference/`.
-
-## Old file names
-
-Before the December 2026 reorganisation the scripts were numbered in the order they were written,
-not the order they run, and lived in different folders. The original code is kept unchanged in `backupcode/` (to go back, copy
-`backupcode/src` and `backupcode/app` over `src` and `app`; it expects to be at the project root).
-
-| Old file | New file |
-|---|---|
-| `a_marketplace/00_scrape_security_actions.py` | `1_marketplace/scrape_security_actions.py` |
-| `a_marketplace/01_scrape_listing_details.py` | `1_marketplace/scrape_listing_details.py` |
-| `a_marketplace/01b_fix_verified.py` | `1_marketplace/fix_verified.py` |
-| `a_marketplace/02_fetch_repo_metadata.py` | `1_marketplace/fetch_repo_metadata.py` |
-| `a_marketplace/03_build_dataset.py` | `1_marketplace/build_actions_dataset.py` |
-| `b_cardoen_model/04_build_usage_table.py` | `2_usage_data/build_usage_table.py` |
-| `b_cardoen_model/04b_pick_negative_cutoffs.py` | `2_usage_data/pick_negative_cutoffs.py` |
-| `b_cardoen_model/05_fetch_repo_features.py` | `2_usage_data/fetch_repo_features.py` |
-| `c_dependents/08_code_search_dependents.py` | `3_dependents/code_search_dependents.py` |
-| `c_dependents/09_build_dependents_dataset.py` | `3_dependents/build_dependents_dataset.py` |
-| `c_dependents/10_filter_deps_strict.py` | `3_dependents/filter_deps_strict.py` |
-| `e_categorizer/13_make_label_sheet.py` | `4_categorizer/make_label_sheet.py` |
-| `e_categorizer/14_label_agreement.py` | `4_categorizer/label_agreement.py` |
-| `e_categorizer/15_setfit_categorizer.py` | `4_categorizer/setfit_categorizer.py` |
-| `e_categorizer/modal_run.py` | `4_categorizer/setfit_categorizer_modal.py` |
-| `b_cardoen_model/06_train_model.py` | `5_metadata_model/train_cardoen_model.py` |
-| `b_cardoen_model/06b_train_without.py` | `5_metadata_model/train_cardoen_without.py` |
-| `d_combined_model/12_need_scores.py` | `5_metadata_model/need_scores.py` |
-| `d_combined_model/11_train_combined.py` | `5_metadata_model/train_combined_model.py` |
-| `d_combined_model/11b_shap_importance.py` | `5_metadata_model/shap_importance.py` |
-| `b_cardoen_model/07_recommend.py` | `5_metadata_model/recommend_metadata.py` |
-| `f_associations/16_adoption_regression.py` | `6_rq3_associations/adoption_regression.py` |
-| `g_code_model/17_fetch_snapshots.py` | `7_code_model/fetch_snapshots.py` |
-| `g_code_model/17b_check_snapshots.py` | `7_code_model/check_snapshots.py` |
-| `g_code_model/17c_build_code_sample.py` | `7_code_model/build_code_sample.py` |
-| `g_code_model/18_run_detectors.py` | `7_code_model/run_detectors.py` |
-| `g_code_model/19b_check_file_cap.py` | `7_code_model/check_file_cap.py` |
-| `g_code_model/19_embed_files.py` | `7_code_model/embed_files.py` |
-| `g_code_model/19_embed_modal.py` | `7_code_model/embed_files_modal.py` |
-| `g_code_model/20_baselines.py` | `7_code_model/baselines.py` |
-| `g_code_model/21_train_transformer.py` | `7_code_model/train_transformer.py` |
-| `g_code_model/21b_feature_ablation.py` | `7_code_model/feature_ablation.py` |
-| `g_code_model/22_explanations.py` | `7_code_model/explanations.py` |
-| `g_code_model/23a_train_final.py` | `7_code_model/train_final_model.py` |
-| `g_code_model/23_recommend.py` | `7_code_model/recommend_code.py` |
-| `g_code_model/26_human_judgment.py` | `7_code_model/human_judgment.py` |
-
-The file-level transformer now uses PyTorch's built-in `nn.TransformerEncoder` instead of hand-written
-blocks. The maths are identical; models saved before the change (`transformer_final.pt`) load as they are,
-because `FileTransformer.load_state_dict` renames the old weights.
 
 ## Demo: recommending actions for a repo
 

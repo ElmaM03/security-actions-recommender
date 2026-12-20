@@ -48,7 +48,7 @@ results/
   categorizer/       `setfit_categorizer.py` output (oof_*, thresholds_*, categorizer_*)
   rq3_associations/  `adoption_regression.py` output (odds_ratios.csv, model_summary.csv, odds_ratio_heatmap.png)
   shap/              `shap_importance.py` output (shap_importance.csv, shap_heatmap.png, shap_beeswarm_*.png, shap_vs_rq3.csv)
-  code_model/        code-model outputs (snapshot_checks/, baselines/, transformer*/, ablation/, explanations/, ...)
+  code_model/        code-model outputs; bigger_set_take2/ = the 70/20/10 holdout runs behind the report
 app/app.py           Streamlit web demo (Recommend + Backtest + Code model tabs)
 docs/REPLICATION.md  replication guide: report result -> script -> output file
 docs/examples/       saved repo snapshots for offline demos (*_features.json)
@@ -121,16 +121,19 @@ Rows are in run order. Paths are relative to `src/pipeline/`; every script's doc
 | `7_code_model/fetch_snapshots.py` | `interim/repos.csv`, `deps_repos.csv` | `interim/snapshots.csv` |
 | `7_code_model/check_snapshots.py` | snapshots | `results/code_model/snapshot_checks/` |
 | `7_code_model/build_code_sample.py` | snapshots, strict filter (`filter_deps_strict.py`) | `interim/code_sample.csv` |
-| `7_code_model/run_detectors.py` | code sample | `interim/detector_runs.csv`, `detector_findings.jsonl` |
+| `7_code_model/run_detectors.py` (local) or `run_detectors_modal.py` (Modal CPUs) | code sample | `interim/detector_runs.csv`, `detector_findings.jsonl` |
 | `7_code_model/check_file_cap.py` | snapshot file lists | file-cap table in `results/code_model/` |
 | `7_code_model/embed_files.py` (local) or `embed_files_modal.py` (Modal GPUs) | code sample | `data/embeddings/<model>_<max_files>/` |
-| `7_code_model/baselines.py` | code sample, findings, embeddings, labels | `results/code_model/baselines/` |
-| `7_code_model/train_transformer.py` | same as `baselines.py` | `results/code_model/transformer[_<tag>]/` |
-| `7_code_model/feature_ablation.py run/summary` | runs `train_transformer.py` with fewer inputs | `results/code_model/ablation/` |
-| `7_code_model/explanations.py` | same as `train_transformer.py` | `results/code_model/explanations/` |
+| `7_code_model/baselines.py --splits holdout` | code sample, findings, embeddings, labels | `results/code_model/bigger_set_take2/baselines/` (default owner/temporal splits: `results/code_model/baselines/`; `--learning-curve`: `bigger_set_take2/learning_curve/`) |
+| `7_code_model/train_transformer.py --splits holdout --seeds 3` | same as `baselines.py` | `results/code_model/bigger_set_take2/transformer/` (`--with-deps`: `transformer_with_deps/`; default owner/temporal splits: `results/code_model/transformer[_<tag>]/`) |
+| `7_code_model/feature_ablation.py run/summary --holdout` | runs `train_transformer.py` with fewer inputs | `results/code_model/bigger_set_take2/ablation/` (without `--holdout`: `results/code_model/ablation/`) |
+| `7_code_model/explanations.py --holdout` | same as `train_transformer.py` | `results/code_model/bigger_set_take2/explanations/` (without `--holdout`: `results/code_model/explanations/`) |
 | `7_code_model/train_final_model.py` | same as `train_transformer.py` | `models/code_model/transformer_final.pt` |
 | `7_code_model/recommend_code.py owner/repo` | final model, live repo code | prints recommendations |
 | `7_code_model/human_judgment.py make/analyse` | `train_transformer.py` out-of-fold scores | `labels/rq4/` |
+
+The RQ4 numbers in the report come from the 70/20/10 holdout runs (`--splits holdout` / `--holdout`), written to
+`results/code_model/bigger_set_take2/`. The default owner-CV and temporal runs are earlier experiments.
 
 `need_scores.py` (`rules`) must run before `train_combined_model.py` when you use `--pu-level`.
 

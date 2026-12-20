@@ -33,14 +33,14 @@ src/
     5_metadata_model/      metadata models: Cardoen GBM, need scores, combined model, SHAP, recommender
     6_rq3_associations/    RQ3 regression: repo characteristics vs adoption per category
     7_code_model/          code-based model: snapshots, scanners, embeddings, baselines, transformer,
-                           explanations, final model, live recommender, human judgment study
+                           explanations, final model, live recommender
 data/
   raw/               scraped or downloaded inputs; never edit by hand
   cache/             API caches (cs_cache/, deps_*_cache, scanner_evidence); safe to delete
   interim/           built by the pipeline and read by later steps
   config/            hand-maintained: extra_actions.json, category_overrides.json, semgrep_rules.yml
   embeddings/        `embed_files.py` output (file vectors)
-labels/              gold_labels.csv, adjudication/agreement files; sheets/ = labelling workbooks; rq4/ = `human_judgment.py`
+labels/              gold_labels.csv, adjudication/agreement files; sheets/ = labelling workbooks
 models/              cardoen/, combined/, setfit/, code_model/ (`train_final_model.py`)
 results/
   cardoen_model/     `train_cardoen_model.py` output (results_overall*.csv, test_repos.csv)
@@ -130,7 +130,6 @@ Rows are in run order. Paths are relative to `src/pipeline/`; every script's doc
 | `7_code_model/explanations.py --holdout` | same as `train_transformer.py` | `results/code_model/bigger_set_take2/explanations/` (without `--holdout`: `results/code_model/explanations/`) |
 | `7_code_model/train_final_model.py` | same as `train_transformer.py` | `models/code_model/transformer_final.pt` |
 | `7_code_model/recommend_code.py owner/repo` | final model, live repo code | prints recommendations |
-| `7_code_model/human_judgment.py make/analyse` | `train_transformer.py` out-of-fold scores | `labels/rq4/` |
 
 The RQ4 numbers in the report come from the 70/20/10 holdout runs (`--splits holdout` / `--holdout`), written to
 `results/code_model/bigger_set_take2/`. The default owner-CV and temporal runs are earlier experiments.
